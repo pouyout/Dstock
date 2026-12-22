@@ -62,6 +62,12 @@ interface BatchItem {
   unit: string;
 }
 
+const MOVEMENT_REASONS: Record<'ENTRADA' | 'SALIDA' | 'AJUSTE', string[]> = {
+  ENTRADA: ['Compra / Reposición', 'Devolución de cliente', 'Ingreso de lote', 'Otro'],
+  SALIDA: ['Venta', 'Merma / Vencimiento', 'Devolución a proveedor', 'Consumo interno', 'Otro'],
+  AJUSTE: ['Conteo físico', 'Corrección de lote', 'Auditoría', 'Otro'],
+};
+
 function formatRoleLabel(role: string | null | undefined) {
   const normalized = String(role || '').toLowerCase().trim();
   if (normalized === 'admin' || normalized === 'owner' || normalized === 'administrador') {
@@ -250,6 +256,7 @@ export default function HomePage() {
 
   const [moveProductId, setMoveProductId] = useState('');
   const [moveType, setMoveType] = useState<'ENTRADA' | 'SALIDA' | 'AJUSTE'>('ENTRADA');
+  const [moveReason, setMoveReason] = useState<string>(MOVEMENT_REASONS.ENTRADA[0]);
   const [moveQty, setMoveQty] = useState('1');
   const [moveUnit, setMoveUnit] = useState<'un.' | 'pallet'>('un.');
   const [moveManufacturedDate, setMoveManufacturedDate] = useState('');
@@ -293,9 +300,14 @@ export default function HomePage() {
     );
 
     const byDate = new Map<string, { qty: number; unit: 'un.' | 'pallet' }>();
+    let datedNetMovement = 0;
 
-    movements.forEach((m) => {
-      if (!sameSkuIds.has(m.product_id)) return;
+    const chronoMovements = movements
+      .filter((m) => sameSkuIds.has(m.product_id))
+      .slice()
+      .reverse();
+
+    chronoMovements.forEach((m) => {
       const batchDate = extractExpirationFromNote(m.note);
       if (!batchDate) return;
 
@@ -305,10 +317,16 @@ export default function HomePage() {
 
       if (m.type === 'ENTRADA') {
         byDate.set(batchDate, { qty: current.qty + m.quantity, unit: nextUnit });
+        datedNetMovement += m.quantity;
       } else if (m.type === 'SALIDA') {
-        byDate.set(batchDate, { qty: Math.max(0, current.qty - m.quantity), unit: nextUnit });
+        const nextQty = Math.max(0, current.qty - m.quantity);
+        const actualDelta = nextQty - current.qty;
+        byDate.set(batchDate, { qty: nextQty, unit: nextUnit });
+        datedNetMovement += actualDelta;
       } else {
-        byDate.set(batchDate, { qty: m.quantity, unit: nextUnit });
+        const delta = m.quantity - current.qty;
+        byDate.set(batchDate, { qty: Math.max(0, m.quantity), unit: nextUnit });
+        datedNetMovement += delta;
       }
     });
 
@@ -316,8 +334,7 @@ export default function HomePage() {
       .filter(([, data]) => data.qty > 0)
       .sort((a, b) => a[0].localeCompare(b[0]));
 
-    const trackedSum = sortedEntries.reduce((acc, [, data]) => acc + data.qty, 0);
-    const untrackedQty = Math.max(0, product.stock - trackedSum);
+    const untrackedQty = Math.max(0, product.stock - datedNetMovement);
 
     const items: BatchItem[] = sortedEntries.map(([dateKey, data]) => ({
       dateKey,
@@ -661,7 +678,7 @@ export default function HomePage() {
           user_id: userId,
           type: 'ENTRADA',
           quantity: parsedInitialStock,
-          note: `+${parsedInitialStock} un. · Stock inicial · Venc: ${expDMY}${fabPart}`,
+          note: `+${parsedInitialStock} un. · Motivo: Ingreso de lote · Stock inicial · Venc: ${expDMY}${fabPart}`,
         });
 
         if (moveError) {
@@ -686,8 +703,8 @@ export default function HomePage() {
       skuInputRef.current?.focus();
       setSuccessMsg(
         parsedInitialStock > 0
-          ? `Producto ${data.sku} creado con +${parsedInitialStock} un. · Venc: ${expDMY}.`
-          : `Producto ${data.sku} creado correctamente.`
+          ? `Sistema: Producto ${data.sku} creado con +${parsedInitialStock} un. · Venc: ${expDMY}.`
+          : `Sistema: Producto ${data.sku} creado correctamente.`
       );
     }
     setSaving(false);
@@ -747,7 +764,7 @@ export default function HomePage() {
     } else if (data) {
       await fetchProductsWithStock(warehouseId);
       setEditingProduct(null);
-      setSuccessMsg(`Producto ${data.sku} actualizado correctamente.`);
+      setSuccessMsg(`Sistema: Producto ${data.sku} actualizado correctamente.`);
     }
     setUpdating(false);
   }
@@ -786,21 +803,22 @@ export default function HomePage() {
     const detectedUnit: 'un.' | 'pallet' =
       moveUnit === 'pallet' || /pallet/i.test(cleanNote) ? 'pallet' : 'un.';
     const unitLabel = formatUnitLabel(qty, detectedUnit);
+    const reasonTag = `Motivo: ${moveReason}`;
 
     let finalNote = '';
 
     if (moveType === 'ENTRADA') {
-      finalNote = `+${qty} ${unitLabel} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      finalNote = `+${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
     } else if (moveType === 'SALIDA') {
-      finalNote = `-${qty} ${unitLabel} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      finalNote = `-${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
     } else if (currentProd) {
       const diff = qty - currentProd.stock;
       const sign = diff > 0 ? `+${diff}` : diff < 0 ? `${diff}` : '=';
       finalNote = `=${qty} ${unitLabel} (${currentProd.stock} → ${qty}, ${sign}${
         sign === '=' ? '' : ` ${unitLabel}`
-      }) · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      }) · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
     } else {
-      finalNote = `=${qty} ${unitLabel} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      finalNote = `=${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
     }
 
     const { error: moveError } = await supabase.from('movements').insert({
@@ -841,10 +859,10 @@ export default function HomePage() {
     setMoveManufacturedDate('');
     setSuccessMsg(
       moveType === 'SALIDA'
-        ? `Salida registrada (-${qty} ${unitLabel} · Venc: ${expDMY}).`
+        ? `Sistema: ${moveReason} registrada (-${qty} ${unitLabel} · Venc: ${expDMY}).`
         : moveType === 'AJUSTE'
-        ? `Ajuste aplicado (=${qty} ${unitLabel} · Venc: ${expDMY}).`
-        : `Entrada registrada (+${qty} ${unitLabel} · Venc: ${expDMY}).`
+        ? `Sistema: ${moveReason} aplicada (=${qty} ${unitLabel} · Venc: ${expDMY}).`
+        : `Sistema: ${moveReason} registrada (+${qty} ${unitLabel} · Venc: ${expDMY}).`
     );
     setMoving(false);
   }
@@ -871,8 +889,8 @@ export default function HomePage() {
       if (newState && moveProductId === product.id) setMoveProductId('');
       setSuccessMsg(
         newState
-          ? `Producto ${product.sku} marcado como ELIMINADO.`
-          : `Producto ${product.sku} restaurado al catálogo.`
+          ? `Sistema: Producto ${product.sku} marcado como ELIMINADO.`
+          : `Sistema: Producto ${product.sku} restaurado al catálogo.`
       );
     }
   }
@@ -1229,7 +1247,7 @@ export default function HomePage() {
 
           <form
             onSubmit={handleRegisterMovement}
-            className="grid grid-cols-1 sm:grid-cols-8 gap-3"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3"
           >
             <select
               required
@@ -1247,7 +1265,7 @@ export default function HomePage() {
                     : ''
                 );
               }}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 focus:outline-none focus:border-emerald-500"
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm lg:col-span-2 focus:outline-none focus:border-emerald-500"
             >
               <option value="">Selecciona un producto...</option>
               {activeProducts.map((p) => (
@@ -1259,14 +1277,29 @@ export default function HomePage() {
 
             <select
               value={moveType}
-              onChange={(e) =>
-                setMoveType(e.target.value as 'ENTRADA' | 'SALIDA' | 'AJUSTE')
-              }
+              onChange={(e) => {
+                const nextType = e.target.value as 'ENTRADA' | 'SALIDA' | 'AJUSTE';
+                setMoveType(nextType);
+                setMoveReason(MOVEMENT_REASONS[nextType][0]);
+              }}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             >
               <option value="ENTRADA">ENTRADA (+)</option>
-              <option value="SALIDA">SALIDA / VENTA (-)</option>
+              <option value="SALIDA">SALIDA (-)</option>
               <option value="AJUSTE">AJUSTE (=)</option>
+            </select>
+
+            <select
+              value={moveReason}
+              onChange={(e) => setMoveReason(e.target.value)}
+              title="Motivo o razón del movimiento"
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            >
+              {MOVEMENT_REASONS[moveType].map((reason) => (
+                <option key={reason} value={reason}>
+                  {reason}
+                </option>
+              ))}
             </select>
 
             <input
@@ -1304,15 +1337,6 @@ export default function HomePage() {
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
             />
 
-            <input
-              type="text"
-              required
-              placeholder="Nota obligatoria (ej: 2 pallets)"
-              value={moveNote}
-              onChange={(e) => setMoveNote(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-            />
-
             <button
               type="submit"
               disabled={moving || !moveProductId}
@@ -1320,6 +1344,15 @@ export default function HomePage() {
             >
               {moving ? 'Aplicando...' : 'Aplicar'}
             </button>
+
+            <input
+              type="text"
+              required
+              placeholder={`Detalle obligatorio para ${moveReason} (ej: Boleta #102)`}
+              value={moveNote}
+              onChange={(e) => setMoveNote(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-8 focus:outline-none focus:border-emerald-500"
+            />
           </form>
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -1368,6 +1401,7 @@ export default function HomePage() {
                     </span>
                   </>
                 )}
+                <span className="text-slate-300 ml-2">· {moveReason}</span>
                 {moveExpirationDate && (
                   <span className={`ml-2 ${getExpirationStyle(moveExpirationDate).className}`}>
                     · Venc. lote: {formatDateDMY(moveExpirationDate)}
@@ -1723,7 +1757,7 @@ export default function HomePage() {
                           <span
                             className={`px-2 py-0.5 rounded-full text-xs font-semibold ${badgeClass}`}
                           >
-                            {m.type === 'SALIDA' ? 'SALIDA / VENTA' : m.type}
+                            {m.type}
                           </span>
                         </td>
                         <td className="px-5 py-3 font-semibold whitespace-nowrap">
