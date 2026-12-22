@@ -115,6 +115,7 @@ export default function HomePage() {
   const [moveProductId, setMoveProductId] = useState('');
   const [moveType, setMoveType] = useState<'ENTRADA' | 'SALIDA' | 'AJUSTE'>('ENTRADA');
   const [moveQty, setMoveQty] = useState('1');
+  const [moveExpirationDate, setMoveExpirationDate] = useState('');
   const [moveNote, setMoveNote] = useState('');
   const [moving, setMoving] = useState(false);
 
@@ -387,6 +388,7 @@ export default function HomePage() {
       if (found) {
         setSelectedQr(found);
         setMoveProductId(found.id);
+        setMoveExpirationDate(found.expiration_date || '');
         setError('');
         setSuccessMsg(
           `El código "${found.sku}" ya existe (${found.name}). Lo seleccioné para movimientos.`
@@ -402,6 +404,7 @@ export default function HomePage() {
 
     if (found) {
       setMoveProductId(found.id);
+      setMoveExpirationDate(found.expiration_date || '');
       setSelectedQr(found);
       setError('');
       setSuccessMsg(`Producto detectado: ${found.sku} — ${found.name}`);
@@ -457,7 +460,7 @@ export default function HomePage() {
           user_id: userId,
           type: 'ENTRADA',
           quantity: parsedInitialStock,
-          note: 'Stock inicial',
+          note: `[Venc: ${expirationDate}] Stock inicial`,
         });
 
         if (moveError) {
@@ -554,20 +557,25 @@ export default function HomePage() {
     }
 
     const cleanNote = moveNote.trim();
-    if (moveType === 'AJUSTE' && !cleanNote) {
-      setError('Ingresa el motivo del ajuste (ej: Conteo físico, Merma, Error de carga).');
+    if (!cleanNote) {
+      setError('La nota o motivo es obligatoria para cualquier movimiento.');
+      return;
+    }
+
+    if (!moveExpirationDate) {
+      setError('La fecha de vencimiento es obligatoria para cualquier movimiento.');
       return;
     }
 
     setMoving(true);
 
     const currentProd = products.find((p) => p.id === moveProductId);
-    let finalNote: string | null = cleanNote || null;
+    let finalNote = `[Venc: ${moveExpirationDate}] ${cleanNote}`;
 
     if (moveType === 'AJUSTE' && currentProd) {
       const diff = qty - currentProd.stock;
       const sign = diff > 0 ? `+${diff}` : `${diff}`;
-      finalNote = `[${currentProd.stock} -> ${qty}, diferencia ${sign}] ${cleanNote}`;
+      finalNote = `[${currentProd.stock} -> ${qty}, diferencia ${sign} | Venc: ${moveExpirationDate}] ${cleanNote}`;
     }
 
     const { error: moveError } = await supabase.from('movements').insert({
@@ -582,21 +590,30 @@ export default function HomePage() {
 
     if (moveError) {
       setError(moveError.message);
-    } else {
-      await Promise.all([
-        fetchProductsWithStock(warehouseId),
-        fetchMovements(warehouseId),
-      ]);
-      setMoveNote('');
-      setMoveQty('1');
-      setSuccessMsg(
-        moveType === 'SALIDA'
-          ? 'Venta / salida registrada y stock actualizado.'
-          : moveType === 'AJUSTE'
-          ? `Ajuste aplicado: nuevo stock fijado en ${qty} un.`
-          : `Movimiento de ${moveType} registrado y stock actualizado.`
-      );
+      setMoving(false);
+      return;
     }
+
+    if (isAdmin) {
+      await supabase
+        .from('products')
+        .update({ expiration_date: moveExpirationDate })
+        .eq('id', moveProductId);
+    }
+
+    await Promise.all([
+      fetchProductsWithStock(warehouseId),
+      fetchMovements(warehouseId),
+    ]);
+    setMoveNote('');
+    setMoveQty('1');
+    setSuccessMsg(
+      moveType === 'SALIDA'
+        ? 'Venta / salida registrada y stock actualizado.'
+        : moveType === 'AJUSTE'
+        ? `Ajuste aplicado: nuevo stock fijado en ${qty} un.`
+        : `Movimiento de ${moveType} registrado y stock actualizado.`
+    );
     setMoving(false);
   }
 
@@ -858,6 +875,7 @@ export default function HomePage() {
                       if (exists) {
                         setSelectedQr(exists);
                         setMoveProductId(exists.id);
+                        setMoveExpirationDate(exists.expiration_date || '');
                         setError('');
                         setSuccessMsg(
                           `El código "${exists.sku}" ya existe (${exists.name}). Lo seleccioné para movimientos.`
@@ -972,12 +990,19 @@ export default function HomePage() {
 
           <form
             onSubmit={handleRegisterMovement}
-            className="grid grid-cols-1 sm:grid-cols-6 gap-3"
+            className="grid grid-cols-1 sm:grid-cols-7 gap-3"
           >
             <select
               required
               value={moveProductId}
-              onChange={(e) => setMoveProductId(e.target.value)}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setMoveProductId(nextId);
+                const found = products.find((p) => p.id === nextId);
+                if (found?.expiration_date) {
+                  setMoveExpirationDate(found.expiration_date);
+                }
+              }}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 focus:outline-none focus:border-emerald-500"
             >
               <option value="">Selecciona un producto...</option>
@@ -1017,13 +1042,18 @@ export default function HomePage() {
             />
 
             <input
+              type="date"
+              required
+              title="Fecha de vencimiento (obligatoria)"
+              value={moveExpirationDate}
+              onChange={(e) => setMoveExpirationDate(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+            />
+
+            <input
               type="text"
-              required={moveType === 'AJUSTE'}
-              placeholder={
-                moveType === 'AJUSTE'
-                  ? 'Motivo obligatorio (ej: Conteo físico)'
-                  : 'Nota (ej: Venta #102)'
-              }
+              required
+              placeholder="Nota obligatoria (ej: Venta #102)"
               value={moveNote}
               onChange={(e) => setMoveNote(e.target.value)}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
@@ -1042,36 +1072,41 @@ export default function HomePage() {
             <p className="text-xs text-slate-400">
               {moveType === 'AJUSTE' ? (
                 <>
-                  Stock actual:{' '}
-                  <span className="text-slate-200 font-semibold">
-                    {selectedMoveProduct.stock}
-                  </span>{' '}
-                  → Nuevo stock exacto:{' '}
-                  <span className="text-sky-400 font-semibold">{projectedStock}</span>{' '}
+                  Nuevo stock:{' '}
+                  <span className="text-sky-400 font-semibold">{projectedStock}</span> →
+                  Quedará en:{' '}
+                  <span className="text-slate-200 font-semibold">{projectedStock}</span>{' '}
                   <span className="text-slate-300">
-                    ({diffPreview >= 0 ? `+${diffPreview}` : diffPreview})
+                    (base {selectedMoveProduct.stock},{' '}
+                    {diffPreview >= 0 ? `+${diffPreview}` : diffPreview})
                   </span>
                 </>
               ) : moveType === 'ENTRADA' ? (
                 <>
-                  Stock actual:{' '}
-                  <span className="text-slate-200 font-semibold">
-                    {selectedMoveProduct.stock}
-                  </span>{' '}
-                  → Quedará en:{' '}
+                  Nuevo stock:{' '}
                   <span className="text-emerald-400 font-semibold">
                     {projectedStock}
+                  </span>{' '}
+                  → Quedará en:{' '}
+                  <span className="text-slate-200 font-semibold">
+                    {projectedStock}
+                  </span>{' '}
+                  <span className="text-slate-300">
+                    (base {selectedMoveProduct.stock} +{parsedMoveQty})
                   </span>
                 </>
               ) : (
                 <>
-                  Stock actual:{' '}
-                  <span className="text-slate-200 font-semibold">
-                    {selectedMoveProduct.stock}
-                  </span>{' '}
-                  → Quedará en:{' '}
+                  Nuevo stock:{' '}
                   <span className="text-amber-300 font-semibold">
                     {projectedStock}
+                  </span>{' '}
+                  → Quedará en:{' '}
+                  <span className="text-slate-200 font-semibold">
+                    {projectedStock}
+                  </span>{' '}
+                  <span className="text-slate-300">
+                    (base {selectedMoveProduct.stock} -{parsedMoveQty})
                   </span>
                 </>
               )}
