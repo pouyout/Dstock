@@ -81,23 +81,19 @@ export default function HomePage() {
   const skuInputRef = useRef<HTMLInputElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Invitación por código (admin)
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteRole, setInviteRole] = useState<'operator' | 'admin'>('operator');
   const [generatedCode, setGeneratedCode] = useState('');
   const [generatingCode, setGeneratingCode] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Canje de código (trabajador sin perfil)
   const [joinCode, setJoinCode] = useState('');
   const [joining, setJoining] = useState(false);
 
-  // Modal editar nombre de empresa (solo admin)
   const [editingOrg, setEditingOrg] = useState(false);
   const [orgNameInput, setOrgNameInput] = useState('');
   const [savingOrg, setSavingOrg] = useState(false);
 
-  // Formulario nuevo producto
   const [sku, setSku] = useState('');
   const [name, setName] = useState('');
   const [salePrice, setSalePrice] = useState('');
@@ -107,7 +103,6 @@ export default function HomePage() {
   const [expirationDate, setExpirationDate] = useState('');
   const [saving, setSaving] = useState(false);
 
-  // Modal editar producto
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [editSku, setEditSku] = useState('');
   const [editName, setEditName] = useState('');
@@ -117,7 +112,6 @@ export default function HomePage() {
   const [editExpirationDate, setEditExpirationDate] = useState('');
   const [updating, setUpdating] = useState(false);
 
-  // Formulario movimiento rápido
   const [moveProductId, setMoveProductId] = useState('');
   const [moveType, setMoveType] = useState<'ENTRADA' | 'SALIDA' | 'AJUSTE'>('ENTRADA');
   const [moveQty, setMoveQty] = useState('1');
@@ -133,6 +127,20 @@ export default function HomePage() {
     roleNormalized === 'owner' ||
     roleNormalized === 'administrador';
   const roleLabel = formatRoleLabel(profile?.role);
+
+  const selectedMoveProduct = activeOrAnyProduct(moveProductId);
+  const parsedMoveQty = Number(moveQty) || 0;
+
+  function activeOrAnyProduct(id: string) {
+    return products.find((p) => p.id === id) || null;
+  }
+
+  function getProjectedStock(product: Product | null, type: 'ENTRADA' | 'SALIDA' | 'AJUSTE', qty: number) {
+    if (!product) return null;
+    if (type === 'ENTRADA') return product.stock + qty;
+    if (type === 'SALIDA') return Math.max(0, product.stock - qty);
+    return Math.max(0, qty);
+  }
 
   async function fetchProductsWithStock(whId: string) {
     const { data: productsData, error: prodError } = await supabase
@@ -531,13 +539,28 @@ export default function HomePage() {
     if (!profile || !warehouseId || !moveProductId) return;
     setError('');
     setSuccessMsg('');
-    setMoving(true);
 
     const qty = Number(moveQty);
     if (!qty || qty <= 0) {
       setError('La cantidad debe ser mayor a 0.');
-      setMoving(false);
       return;
+    }
+
+    const cleanNote = moveNote.trim();
+    if (moveType === 'AJUSTE' && !cleanNote) {
+      setError('Ingresa el motivo del ajuste (ej: Conteo físico, Merma, Error de carga).');
+      return;
+    }
+
+    setMoving(true);
+
+    const currentProd = products.find((p) => p.id === moveProductId);
+    let finalNote: string | null = cleanNote || null;
+
+    if (moveType === 'AJUSTE' && currentProd) {
+      const diff = qty - currentProd.stock;
+      const sign = diff > 0 ? `+${diff}` : `${diff}`;
+      finalNote = `[${currentProd.stock} → ${qty} (${sign})] ${cleanNote}`;
     }
 
     const { error: moveError } = await supabase.from('movements').insert({
@@ -547,7 +570,7 @@ export default function HomePage() {
       user_id: userId,
       type: moveType,
       quantity: qty,
-      note: moveNote.trim() || null,
+      note: finalNote,
     });
 
     if (moveError) {
@@ -562,6 +585,8 @@ export default function HomePage() {
       setSuccessMsg(
         moveType === 'SALIDA'
           ? 'Venta / salida registrada y stock actualizado.'
+          : moveType === 'AJUSTE'
+          ? `Ajuste aplicado: nuevo stock fijado en ${qty} un.`
           : `Movimiento de ${moveType} registrado y stock actualizado.`
       );
     }
@@ -708,10 +733,12 @@ export default function HomePage() {
     );
   }
 
+  const projectedStock = getProjectedStock(selectedMoveProduct, moveType, parsedMoveQty);
+  const diffPreview = selectedMoveProduct ? parsedMoveQty - selectedMoveProduct.stock : 0;
+
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
       <div className="max-w-6xl mx-auto space-y-6">
-        {/* Encabezado */}
         <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-5">
           <div>
             <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
@@ -785,7 +812,6 @@ export default function HomePage() {
           </div>
         )}
 
-        {/* Formulario para registrar nuevo producto (solo admin) */}
         {isAdmin && (
           <section className="bg-slate-900 border border-slate-800 rounded-xl p-5">
             <div className="flex items-center justify-between mb-4">
@@ -910,9 +936,8 @@ export default function HomePage() {
           </section>
         )}
 
-        {/* Formulario de Movimiento de Stock con botón de Escáner */}
-        <section className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-          <div className="flex items-center justify-between mb-4">
+        <section className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+          <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold flex items-center gap-2">
               {moveType === 'ENTRADA' && (
                 <ArrowDownCircle className="w-4 h-4 text-emerald-400" />
@@ -973,7 +998,13 @@ export default function HomePage() {
               type="number"
               min="1"
               required
-              placeholder="Cantidad"
+              placeholder={
+                moveType === 'AJUSTE'
+                  ? 'Nuevo stock exacto'
+                  : moveType === 'ENTRADA'
+                  ? 'Cantidad a sumar'
+                  : 'Cantidad a restar'
+              }
               value={moveQty}
               onChange={(e) => setMoveQty(e.target.value)}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
@@ -981,7 +1012,12 @@ export default function HomePage() {
 
             <input
               type="text"
-              placeholder="Nota (ej: Venta #102)"
+              required={moveType === 'AJUSTE'}
+              placeholder={
+                moveType === 'AJUSTE'
+                  ? 'Motivo obligatorio (ej: Conteo físico)'
+                  : 'Nota (ej: Venta #102)'
+              }
               value={moveNote}
               onChange={(e) => setMoveNote(e.target.value)}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
@@ -995,9 +1031,48 @@ export default function HomePage() {
               {moving ? 'Aplicando...' : 'Aplicar'}
             </button>
           </form>
+
+          {selectedMoveProduct && (
+            <p className="text-xs text-slate-400">
+              {moveType === 'AJUSTE' ? (
+                <>
+                  Stock actual:{' '}
+                  <span className="text-slate-200 font-semibold">
+                    {selectedMoveProduct.stock}
+                  </span>{' '}
+                  → Nuevo stock exacto:{' '}
+                  <span className="text-sky-400 font-semibold">{projectedStock}</span>{' '}
+                  <span className="text-slate-300">
+                    ({diffPreview >= 0 ? `+${diffPreview}` : diffPreview})
+                  </span>
+                </>
+              ) : moveType === 'ENTRADA' ? (
+                <>
+                  Stock actual:{' '}
+                  <span className="text-slate-200 font-semibold">
+                    {selectedMoveProduct.stock}
+                  </span>{' '}
+                  → Quedará en:{' '}
+                  <span className="text-emerald-400 font-semibold">
+                    {projectedStock}
+                  </span>
+                </>
+              ) : (
+                <>
+                  Stock actual:{' '}
+                  <span className="text-slate-200 font-semibold">
+                    {selectedMoveProduct.stock}
+                  </span>{' '}
+                  → Quedará en:{' '}
+                  <span className="text-amber-300 font-semibold">
+                    {projectedStock}
+                  </span>
+                </>
+              )}
+            </p>
+          )}
         </section>
 
-        {/* Vista previa QR + Código de barras */}
         {selectedQr && (
           <section
             id="print-label-area"
@@ -1053,7 +1128,6 @@ export default function HomePage() {
           </section>
         )}
 
-        {/* Tabla de productos */}
         <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <h2 className="text-base font-semibold flex items-center gap-2">
@@ -1218,7 +1292,6 @@ export default function HomePage() {
           )}
         </section>
 
-        {/* Historial de movimientos */}
         <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
             <h2 className="text-base font-semibold flex items-center gap-2">
@@ -1304,7 +1377,6 @@ export default function HomePage() {
         </section>
       </div>
 
-      {/* Modal Generar Código de Vinculación (solo admin) */}
       {showInviteModal && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
@@ -1377,7 +1449,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Modal Cambiar Nombre de Empresa (solo admin) */}
       {editingOrg && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
@@ -1429,7 +1500,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Modal de Edición de Producto (solo admin) */}
       {editingProduct && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
@@ -1550,7 +1620,6 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Modal del Escáner QR / Código de barras */}
       {showScanner && (
         <QrScanner
           onScanSuccess={handleQrScanned}
