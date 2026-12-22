@@ -143,14 +143,38 @@ function getExpirationStyle(dateStr: string | null | undefined) {
   return { className: 'text-amber-300/90', badge: '', isUrgent: false };
 }
 
-function cleanNoteText(note: string | null): string {
+function getMovementSign(type: 'ENTRADA' | 'SALIDA' | 'AJUSTE', note: string | null): string {
+  if (type === 'ENTRADA') return '+';
+  if (type === 'SALIDA') return '-';
+  const match = note?.match(/\(([+-])\d+/);
+  return match ? match[1] : '=';
+}
+
+function cleanNoteText(
+  note: string | null,
+  type?: 'ENTRADA' | 'SALIDA' | 'AJUSTE',
+  quantity?: number
+): string {
   if (!note) return '—';
   const normalized = note
     .replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1')
     .replace(/^\[|\]$/g, '')
     .replace(/\[([^\]]+)\]/g, '$1')
     .trim();
-  return normalized || '—';
+
+  if (!type || quantity === undefined) {
+    return normalized || '—';
+  }
+
+  const sign = getMovementSign(type, normalized);
+  const unit = formatUnitLabel(quantity, extractUnitFromNote(normalized));
+  const prefix = `${sign}${quantity} ${unit}`;
+
+  if (normalized.startsWith('+') || normalized.startsWith('-') || normalized.startsWith('=')) {
+    return normalized;
+  }
+
+  return `${prefix} · ${normalized}`;
 }
 
 function extractExpirationFromNote(note: string | null): string | null {
@@ -288,9 +312,10 @@ export default function HomePage() {
       }
     });
 
-    const sortedEntries = Array.from(byDate.entries()).sort((a, b) =>
-      a[0].localeCompare(b[0])
-    );
+    const sortedEntries = Array.from(byDate.entries())
+      .filter(([, data]) => data.qty > 0)
+      .sort((a, b) => a[0].localeCompare(b[0]));
+
     const trackedSum = sortedEntries.reduce((acc, [, data]) => acc + data.qty, 0);
     const untrackedQty = Math.max(0, product.stock - trackedSum);
 
@@ -636,7 +661,7 @@ export default function HomePage() {
           user_id: userId,
           type: 'ENTRADA',
           quantity: parsedInitialStock,
-          note: `Stock inicial · ${parsedInitialStock} un. · Venc: ${expDMY}${fabPart}`,
+          note: `+${parsedInitialStock} un. · Stock inicial · Venc: ${expDMY}${fabPart}`,
         });
 
         if (moveError) {
@@ -661,7 +686,7 @@ export default function HomePage() {
       skuInputRef.current?.focus();
       setSuccessMsg(
         parsedInitialStock > 0
-          ? `Producto ${data.sku} creado con ${parsedInitialStock} un. · Venc: ${expDMY}.`
+          ? `Producto ${data.sku} creado con +${parsedInitialStock} un. · Venc: ${expDMY}.`
           : `Producto ${data.sku} creado correctamente.`
       );
     }
@@ -762,12 +787,20 @@ export default function HomePage() {
       moveUnit === 'pallet' || /pallet/i.test(cleanNote) ? 'pallet' : 'un.';
     const unitLabel = formatUnitLabel(qty, detectedUnit);
 
-    let finalNote = `${cleanNote} · Venc: ${expDMY}${fabPart}`;
+    let finalNote = '';
 
-    if (moveType === 'AJUSTE' && currentProd) {
+    if (moveType === 'ENTRADA') {
+      finalNote = `+${qty} ${unitLabel} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+    } else if (moveType === 'SALIDA') {
+      finalNote = `-${qty} ${unitLabel} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+    } else if (currentProd) {
       const diff = qty - currentProd.stock;
-      const sign = diff > 0 ? `+${diff}` : `${diff}`;
-      finalNote = `${cleanNote} · Stock ${currentProd.stock} → ${qty} (${sign} ${unitLabel}) · Venc: ${expDMY}${fabPart}`;
+      const sign = diff > 0 ? `+${diff}` : diff < 0 ? `${diff}` : '=';
+      finalNote = `=${qty} ${unitLabel} (${currentProd.stock} → ${qty}, ${sign}${
+        sign === '=' ? '' : ` ${unitLabel}`
+      }) · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+    } else {
+      finalNote = `=${qty} ${unitLabel} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
     }
 
     const { error: moveError } = await supabase.from('movements').insert({
@@ -808,10 +841,10 @@ export default function HomePage() {
     setMoveManufacturedDate('');
     setSuccessMsg(
       moveType === 'SALIDA'
-        ? `Salida registrada (${qty} ${unitLabel} · Venc: ${expDMY}).`
+        ? `Salida registrada (-${qty} ${unitLabel} · Venc: ${expDMY}).`
         : moveType === 'AJUSTE'
-        ? `Ajuste aplicado: nuevo stock ${qty} ${unitLabel} · Venc: ${expDMY}.`
-        : `Entrada registrada: +${qty} ${unitLabel} · Venc: ${expDMY}.`
+        ? `Ajuste aplicado (=${qty} ${unitLabel} · Venc: ${expDMY}).`
+        : `Entrada registrada (+${qty} ${unitLabel} · Venc: ${expDMY}).`
     );
     setMoving(false);
   }
@@ -1654,6 +1687,7 @@ export default function HomePage() {
                       m.quantity,
                       extractUnitFromNote(m.note)
                     );
+                    const movSign = getMovementSign(m.type, m.note);
 
                     return (
                       <tr key={m.id} className="hover:bg-slate-800/40">
@@ -1693,6 +1727,7 @@ export default function HomePage() {
                           </span>
                         </td>
                         <td className="px-5 py-3 font-semibold whitespace-nowrap">
+                          {movSign}
                           {m.quantity}{' '}
                           <span className="text-xs font-normal text-slate-400">
                             {movUnit}
@@ -1705,7 +1740,7 @@ export default function HomePage() {
                               : 'text-slate-400'
                           }`}
                         >
-                          {cleanNoteText(m.note)}
+                          {cleanNoteText(m.note, m.type, m.quantity)}
                         </td>
                       </tr>
                     );
