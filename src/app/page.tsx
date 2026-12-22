@@ -70,6 +70,26 @@ function formatRoleLabel(role: string | null | undefined) {
   return 'Operario';
 }
 
+function isValidManufacturedDate(value: string | null | undefined): boolean {
+  if (!value) return false;
+  const clean = String(value).trim();
+  const isoMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    return year >= 1900 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+  }
+  const dmyMatch = clean.match(/^(\d{2})-(\d{2})-(\d{4})/);
+  if (dmyMatch) {
+    const day = Number(dmyMatch[1]);
+    const month = Number(dmyMatch[2]);
+    const year = Number(dmyMatch[3]);
+    return year >= 1900 && month >= 1 && month <= 12 && day >= 1 && day <= 31;
+  }
+  return false;
+}
+
 function formatDateDMY(value: string | null | undefined) {
   if (!value) return '—';
   const clean = String(value).trim();
@@ -123,9 +143,14 @@ function getExpirationStyle(dateStr: string | null | undefined) {
   return { className: 'text-amber-300/90', badge: '', isUrgent: false };
 }
 
-function normalizeNoteDatesToDMY(note: string | null) {
+function cleanNoteText(note: string | null): string {
   if (!note) return '—';
-  return note.replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1');
+  const normalized = note
+    .replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1')
+    .replace(/^\[|\]$/g, '')
+    .replace(/\[([^\]]+)\]/g, '$1')
+    .trim();
+  return normalized || '—';
 }
 
 function extractExpirationFromNote(note: string | null): string | null {
@@ -203,6 +228,7 @@ export default function HomePage() {
   const [moveType, setMoveType] = useState<'ENTRADA' | 'SALIDA' | 'AJUSTE'>('ENTRADA');
   const [moveQty, setMoveQty] = useState('1');
   const [moveUnit, setMoveUnit] = useState<'un.' | 'pallet'>('un.');
+  const [moveManufacturedDate, setMoveManufacturedDate] = useState('');
   const [moveExpirationDate, setMoveExpirationDate] = useState('');
   const [moveNote, setMoveNote] = useState('');
   const [moving, setMoving] = useState(false);
@@ -234,7 +260,6 @@ export default function HomePage() {
   function getBatchSummaryByProduct(product: Product): {
     items: BatchItem[];
     untrackedQty: number;
-    hasUrgentBatch: boolean;
   } {
     const skuKey = String(product.sku || '').toUpperCase();
     const sameSkuIds = new Set(
@@ -275,9 +300,7 @@ export default function HomePage() {
       unit: formatUnitLabel(data.qty, data.unit),
     }));
 
-    const hasUrgentBatch = items.some((b) => getExpirationStyle(b.dateKey).isUrgent);
-
-    return { items, untrackedQty, hasUrgentBatch };
+    return { items, untrackedQty };
   }
 
   async function fetchProductsWithStock(whId: string) {
@@ -315,6 +338,9 @@ export default function HomePage() {
       const ownStock = stockMap.get(p.id) ?? 0;
       return {
         ...p,
+        manufactured_date: isValidManufacturedDate(p.manufactured_date)
+          ? p.manufactured_date
+          : null,
         is_deleted: Boolean(p.is_deleted),
         stock: p.is_deleted ? ownStock : skuTotals.get(key) ?? ownStock,
       };
@@ -526,6 +552,11 @@ export default function HomePage() {
         setSelectedQr(found);
         setMoveProductId(found.id);
         setMoveExpirationDate(found.expiration_date || '');
+        setMoveManufacturedDate(
+          isValidManufacturedDate(found.manufactured_date)
+            ? found.manufactured_date || ''
+            : ''
+        );
         setError('');
         setSuccessMsg(
           `El código "${found.sku}" ya existe (${found.name}). Lo seleccioné para movimientos.`
@@ -542,6 +573,11 @@ export default function HomePage() {
     if (found) {
       setMoveProductId(found.id);
       setMoveExpirationDate(found.expiration_date || '');
+      setMoveManufacturedDate(
+        isValidManufacturedDate(found.manufactured_date)
+          ? found.manufactured_date || ''
+          : ''
+      );
       setSelectedQr(found);
       setError('');
       setSuccessMsg(`Producto detectado: ${found.sku} — ${found.name}`);
@@ -565,6 +601,7 @@ export default function HomePage() {
     setSaving(true);
     const parsedInitialStock = Math.max(0, Number(initialStock) || 0);
     const expDMY = formatDateDMY(expirationDate);
+    const validFab = isValidManufacturedDate(manufacturedDate) ? manufacturedDate : null;
 
     const { data, error: insertError } = await supabase
       .from('products')
@@ -574,7 +611,7 @@ export default function HomePage() {
         name: name.trim(),
         sale_price: Number(salePrice) || 0,
         min_stock: Number(minStock) || 5,
-        manufactured_date: manufacturedDate || null,
+        manufactured_date: validFab,
         expiration_date: expirationDate,
         is_deleted: false,
       })
@@ -591,6 +628,7 @@ export default function HomePage() {
 
     if (data) {
       if (parsedInitialStock > 0 && warehouseId) {
+        const fabPart = validFab ? ` · Fab: ${formatDateDMY(validFab)}` : '';
         const { error: moveError } = await supabase.from('movements').insert({
           organization_id: profile.organization_id,
           product_id: data.id,
@@ -598,7 +636,7 @@ export default function HomePage() {
           user_id: userId,
           type: 'ENTRADA',
           quantity: parsedInitialStock,
-          note: `[+${parsedInitialStock} un. · Venc: ${expDMY}] Stock inicial`,
+          note: `Stock inicial · ${parsedInitialStock} un. · Venc: ${expDMY}${fabPart}`,
         });
 
         if (moveError) {
@@ -623,7 +661,7 @@ export default function HomePage() {
       skuInputRef.current?.focus();
       setSuccessMsg(
         parsedInitialStock > 0
-          ? `Producto ${data.sku} creado con ${parsedInitialStock} un. (Venc: ${expDMY}).`
+          ? `Producto ${data.sku} creado con ${parsedInitialStock} un. · Venc: ${expDMY}.`
           : `Producto ${data.sku} creado correctamente.`
       );
     }
@@ -637,7 +675,11 @@ export default function HomePage() {
     setEditName(product.name);
     setEditPrice(String(product.sale_price));
     setEditMinStock(String(product.min_stock));
-    setEditManufacturedDate(product.manufactured_date || '');
+    setEditManufacturedDate(
+      isValidManufacturedDate(product.manufactured_date)
+        ? product.manufactured_date || ''
+        : ''
+    );
     setEditExpirationDate(product.expiration_date || '');
     setError('');
     setSuccessMsg('');
@@ -655,6 +697,9 @@ export default function HomePage() {
     }
 
     setUpdating(true);
+    const validFab = isValidManufacturedDate(editManufacturedDate)
+      ? editManufacturedDate
+      : null;
 
     const { data, error: updateError } = await supabase
       .from('products')
@@ -663,7 +708,7 @@ export default function HomePage() {
         name: editName.trim(),
         sale_price: Number(editPrice) || 0,
         min_stock: Number(editMinStock) || 0,
-        manufactured_date: editManufacturedDate || null,
+        manufactured_date: validFab,
         expiration_date: editExpirationDate,
       })
       .eq('id', editingProduct.id)
@@ -709,16 +754,20 @@ export default function HomePage() {
 
     const currentProd = products.find((p) => p.id === moveProductId);
     const expDMY = formatDateDMY(moveExpirationDate);
+    const validFab = isValidManufacturedDate(moveManufacturedDate)
+      ? moveManufacturedDate
+      : null;
+    const fabPart = validFab ? ` · Fab: ${formatDateDMY(validFab)}` : '';
     const detectedUnit: 'un.' | 'pallet' =
       moveUnit === 'pallet' || /pallet/i.test(cleanNote) ? 'pallet' : 'un.';
     const unitLabel = formatUnitLabel(qty, detectedUnit);
 
-    let finalNote = `[${moveType === 'ENTRADA' ? `+${qty}` : `-${qty}`} ${unitLabel} · Venc: ${expDMY}] ${cleanNote}`;
+    let finalNote = `${cleanNote} · Venc: ${expDMY}${fabPart}`;
 
     if (moveType === 'AJUSTE' && currentProd) {
       const diff = qty - currentProd.stock;
       const sign = diff > 0 ? `+${diff}` : `${diff}`;
-      finalNote = `[${currentProd.stock} -> ${qty} (${sign} ${unitLabel}) · Venc: ${expDMY}] ${cleanNote}`;
+      finalNote = `${cleanNote} · Stock ${currentProd.stock} → ${qty} (${sign} ${unitLabel}) · Venc: ${expDMY}${fabPart}`;
     }
 
     const { error: moveError } = await supabase.from('movements').insert({
@@ -737,11 +786,17 @@ export default function HomePage() {
       return;
     }
 
-    if (isAdmin && moveType === 'ENTRADA' && !currentProd?.expiration_date) {
-      await supabase
-        .from('products')
-        .update({ expiration_date: moveExpirationDate })
-        .eq('id', moveProductId);
+    if (isAdmin && moveType === 'ENTRADA') {
+      const patch: { expiration_date?: string; manufactured_date?: string } = {};
+      if (!currentProd?.expiration_date) {
+        patch.expiration_date = moveExpirationDate;
+      }
+      if (validFab) {
+        patch.manufactured_date = validFab;
+      }
+      if (Object.keys(patch).length > 0) {
+        await supabase.from('products').update(patch).eq('id', moveProductId);
+      }
     }
 
     await Promise.all([
@@ -750,12 +805,13 @@ export default function HomePage() {
     ]);
     setMoveNote('');
     setMoveQty('1');
+    setMoveManufacturedDate('');
     setSuccessMsg(
       moveType === 'SALIDA'
         ? `Salida registrada (${qty} ${unitLabel} · Venc: ${expDMY}).`
         : moveType === 'AJUSTE'
-        ? `Ajuste aplicado: nuevo stock ${qty} ${unitLabel} (Venc: ${expDMY}).`
-        : `Entrada registrada: +${qty} ${unitLabel} (Venc: ${expDMY}).`
+        ? `Ajuste aplicado: nuevo stock ${qty} ${unitLabel} · Venc: ${expDMY}.`
+        : `Entrada registrada: +${qty} ${unitLabel} · Venc: ${expDMY}.`
     );
     setMoving(false);
   }
@@ -1019,6 +1075,11 @@ export default function HomePage() {
                         setSelectedQr(exists);
                         setMoveProductId(exists.id);
                         setMoveExpirationDate(exists.expiration_date || '');
+                        setMoveManufacturedDate(
+                          isValidManufacturedDate(exists.manufactured_date)
+                            ? exists.manufactured_date || ''
+                            : ''
+                        );
                         setError('');
                         setSuccessMsg(
                           `El código "${exists.sku}" ya existe (${exists.name}). Lo seleccioné para movimientos.`
@@ -1081,6 +1142,7 @@ export default function HomePage() {
                   </label>
                   <input
                     type="date"
+                    min="1900-01-01"
                     value={manufacturedDate}
                     onChange={(e) => setManufacturedDate(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
@@ -1092,6 +1154,7 @@ export default function HomePage() {
                   </label>
                   <input
                     type="date"
+                    min="1900-01-01"
                     required
                     value={expirationDate}
                     onChange={(e) => setExpirationDate(e.target.value)}
@@ -1145,6 +1208,11 @@ export default function HomePage() {
                 if (found?.expiration_date) {
                   setMoveExpirationDate(found.expiration_date);
                 }
+                setMoveManufacturedDate(
+                  isValidManufacturedDate(found?.manufactured_date)
+                    ? found?.manufactured_date || ''
+                    : ''
+                );
               }}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 focus:outline-none focus:border-emerald-500"
             >
@@ -1195,6 +1263,7 @@ export default function HomePage() {
 
             <input
               type="date"
+              min="1900-01-01"
               required
               title="Fecha de vencimiento del lote (obligatoria)"
               value={moveExpirationDate}
@@ -1220,59 +1289,74 @@ export default function HomePage() {
             </button>
           </form>
 
-          {selectedMoveProduct && (
-            <p className="text-xs text-slate-400">
-              {moveType === 'AJUSTE' ? (
-                <>
-                  Nuevo stock:{' '}
-                  <span className="text-sky-400 font-semibold">{projectedStock}</span> →
-                  Quedará en:{' '}
-                  <span className="text-slate-200 font-semibold">{projectedStock}</span>{' '}
-                  <span className="text-slate-300">
-                    (base {selectedMoveProduct.stock},{' '}
-                    {diffPreview >= 0 ? `+${diffPreview}` : diffPreview}{' '}
-                    {formatUnitLabel(Math.abs(diffPreview), moveUnit)})
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            {selectedMoveProduct ? (
+              <p className="text-xs text-slate-400">
+                {moveType === 'AJUSTE' ? (
+                  <>
+                    Nuevo stock:{' '}
+                    <span className="text-sky-400 font-semibold">{projectedStock}</span> →
+                    Quedará en:{' '}
+                    <span className="text-slate-200 font-semibold">{projectedStock}</span>{' '}
+                    <span className="text-slate-300">
+                      (base {selectedMoveProduct.stock},{' '}
+                      {diffPreview >= 0 ? `+${diffPreview}` : diffPreview}{' '}
+                      {formatUnitLabel(Math.abs(diffPreview), moveUnit)})
+                    </span>
+                  </>
+                ) : moveType === 'ENTRADA' ? (
+                  <>
+                    Nuevo stock:{' '}
+                    <span className="text-emerald-400 font-semibold">
+                      {projectedStock}
+                    </span>{' '}
+                    → Quedará en:{' '}
+                    <span className="text-slate-200 font-semibold">
+                      {projectedStock}
+                    </span>{' '}
+                    <span className="text-slate-300">
+                      (base {selectedMoveProduct.stock} +{parsedMoveQty}{' '}
+                      {formatUnitLabel(parsedMoveQty, moveUnit)})
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    Nuevo stock:{' '}
+                    <span className="text-amber-300 font-semibold">
+                      {projectedStock}
+                    </span>{' '}
+                    → Quedará en:{' '}
+                    <span className="text-slate-200 font-semibold">
+                      {projectedStock}
+                    </span>{' '}
+                    <span className="text-slate-300">
+                      (base {selectedMoveProduct.stock} -{parsedMoveQty}{' '}
+                      {formatUnitLabel(parsedMoveQty, moveUnit)})
+                    </span>
+                  </>
+                )}
+                {moveExpirationDate && (
+                  <span className={`ml-2 ${getExpirationStyle(moveExpirationDate).className}`}>
+                    · Venc. lote: {formatDateDMY(moveExpirationDate)}
+                    {getExpirationStyle(moveExpirationDate).badge}
                   </span>
-                </>
-              ) : moveType === 'ENTRADA' ? (
-                <>
-                  Nuevo stock:{' '}
-                  <span className="text-emerald-400 font-semibold">
-                    {projectedStock}
-                  </span>{' '}
-                  → Quedará en:{' '}
-                  <span className="text-slate-200 font-semibold">
-                    {projectedStock}
-                  </span>{' '}
-                  <span className="text-slate-300">
-                    (base {selectedMoveProduct.stock} +{parsedMoveQty}{' '}
-                    {formatUnitLabel(parsedMoveQty, moveUnit)})
-                  </span>
-                </>
-              ) : (
-                <>
-                  Nuevo stock:{' '}
-                  <span className="text-amber-300 font-semibold">
-                    {projectedStock}
-                  </span>{' '}
-                  → Quedará en:{' '}
-                  <span className="text-slate-200 font-semibold">
-                    {projectedStock}
-                  </span>{' '}
-                  <span className="text-slate-300">
-                    (base {selectedMoveProduct.stock} -{parsedMoveQty}{' '}
-                    {formatUnitLabel(parsedMoveQty, moveUnit)})
-                  </span>
-                </>
-              )}
-              {moveExpirationDate && (
-                <span className={`ml-2 ${getExpirationStyle(moveExpirationDate).className}`}>
-                  · Venc. lote: {formatDateDMY(moveExpirationDate)}
-                  {getExpirationStyle(moveExpirationDate).badge}
-                </span>
-              )}
-            </p>
-          )}
+                )}
+              </p>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-2 text-xs text-slate-400">
+              <span>Fecha fabricación (opcional):</span>
+              <input
+                type="date"
+                min="1900-01-01"
+                value={moveManufacturedDate}
+                onChange={(e) => setMoveManufacturedDate(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+          </div>
         </section>
 
         {selectedQr && (
@@ -1307,13 +1391,20 @@ export default function HomePage() {
                     selectedQr.stock}{' '}
                   | Stock mínimo: {selectedQr.min_stock} un.
                 </p>
-                {(selectedQr.manufactured_date || selectedQr.expiration_date) && (
+                {(isValidManufacturedDate(selectedQr.manufactured_date) ||
+                  selectedQr.expiration_date) && (
                   <p className="text-xs text-slate-400">
-                    {selectedQr.manufactured_date &&
+                    {isValidManufacturedDate(selectedQr.manufactured_date) &&
                       `Fab.: ${formatDateDMY(selectedQr.manufactured_date)}`}
-                    {selectedQr.manufactured_date && selectedQr.expiration_date && ' · '}
+                    {isValidManufacturedDate(selectedQr.manufactured_date) &&
+                      selectedQr.expiration_date &&
+                      ' · '}
                     {selectedQr.expiration_date && (
-                      <span className={getExpirationStyle(selectedQr.expiration_date).className}>
+                      <span
+                        className={
+                          getExpirationStyle(selectedQr.expiration_date).className
+                        }
+                      >
                         Venc.: {formatDateDMY(selectedQr.expiration_date)}
                         {getExpirationStyle(selectedQr.expiration_date).badge}
                       </span>
@@ -1403,10 +1494,6 @@ export default function HomePage() {
                     const status = getProductStatus(p);
                     const batch = getBatchSummaryByProduct(p);
                     const baseExpStyle = getExpirationStyle(p.expiration_date);
-                    const mainExpClass =
-                      baseExpStyle.isUrgent || batch.hasUrgentBatch
-                        ? 'text-red-400 font-semibold'
-                        : baseExpStyle.className;
 
                     return (
                       <tr
@@ -1441,10 +1528,12 @@ export default function HomePage() {
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-400">
                           <div className="space-y-0.5">
-                            {p.manufactured_date && (
+                            {isValidManufacturedDate(p.manufactured_date) && (
                               <div>Fab: {formatDateDMY(p.manufactured_date)}</div>
                             )}
-                            <div className={`${mainExpClass} whitespace-nowrap`}>
+                            <div
+                              className={`${baseExpStyle.className} whitespace-nowrap`}
+                            >
                               Venc: {formatDateDMY(p.expiration_date)}
                               {baseExpStyle.badge}
                             </div>
@@ -1561,7 +1650,10 @@ export default function HomePage() {
 
                     const movExpDate = extractExpirationFromNote(m.note);
                     const movExpStyle = getExpirationStyle(movExpDate);
-                    const movUnit = formatUnitLabel(m.quantity, extractUnitFromNote(m.note));
+                    const movUnit = formatUnitLabel(
+                      m.quantity,
+                      extractUnitFromNote(m.note)
+                    );
 
                     return (
                       <tr key={m.id} className="hover:bg-slate-800/40">
@@ -1613,7 +1705,7 @@ export default function HomePage() {
                               : 'text-slate-400'
                           }`}
                         >
-                          {normalizeNoteDatesToDMY(m.note)}
+                          {cleanNoteText(m.note)}
                         </td>
                       </tr>
                     );
@@ -1824,10 +1916,11 @@ export default function HomePage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    Fecha fabricación
+                    Fecha fabricación (opcional)
                   </label>
                   <input
                     type="date"
+                    min="1900-01-01"
                     value={editManufacturedDate}
                     onChange={(e) => setEditManufacturedDate(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
@@ -1840,6 +1933,7 @@ export default function HomePage() {
                   </label>
                   <input
                     type="date"
+                    min="1900-01-01"
                     required
                     value={editExpirationDate}
                     onChange={(e) => setEditExpirationDate(e.target.value)}
