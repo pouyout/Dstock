@@ -128,14 +128,14 @@ export default function HomePage() {
     roleNormalized === 'administrador';
   const roleLabel = formatRoleLabel(profile?.role);
 
-  const selectedMoveProduct = activeOrAnyProduct(moveProductId);
+  const selectedMoveProduct = products.find((p) => p.id === moveProductId) || null;
   const parsedMoveQty = Number(moveQty) || 0;
 
-  function activeOrAnyProduct(id: string) {
-    return products.find((p) => p.id === id) || null;
-  }
-
-  function getProjectedStock(product: Product | null, type: 'ENTRADA' | 'SALIDA' | 'AJUSTE', qty: number) {
+  function getProjectedStock(
+    product: Product | null,
+    type: 'ENTRADA' | 'SALIDA' | 'AJUSTE',
+    qty: number
+  ) {
     if (!product) return null;
     if (type === 'ENTRADA') return product.stock + qty;
     if (type === 'SALIDA') return Math.max(0, product.stock - qty);
@@ -165,11 +165,22 @@ export default function HomePage() {
       stockMap.set(lvl.product_id, lvl.quantity);
     });
 
-    const merged: Product[] = (productsData || []).map((p) => ({
-      ...p,
-      is_deleted: Boolean(p.is_deleted),
-      stock: stockMap.get(p.id) ?? 0,
-    }));
+    const skuTotals = new Map<string, number>();
+    (productsData || []).forEach((p) => {
+      if (p.is_deleted) return;
+      const key = String(p.sku || '').toUpperCase();
+      skuTotals.set(key, (skuTotals.get(key) ?? 0) + (stockMap.get(p.id) ?? 0));
+    });
+
+    const merged: Product[] = (productsData || []).map((p) => {
+      const key = String(p.sku || '').toUpperCase();
+      const ownStock = stockMap.get(p.id) ?? 0;
+      return {
+        ...p,
+        is_deleted: Boolean(p.is_deleted),
+        stock: p.is_deleted ? ownStock : skuTotals.get(key) ?? ownStock,
+      };
+    });
 
     setProducts(merged);
   }
@@ -384,7 +395,7 @@ export default function HomePage() {
       }
       setSku(cleanCode);
       setError('');
-      setSuccessMsg(`Código "${cleanCode}" listo. Ingresa el nombre del producto.`);
+      setSuccessMsg(`Código "${cleanCode}" listo. Ingresa el nombre y la fecha de vencimiento.`);
       setTimeout(() => nameInputRef.current?.focus(), 50);
       return;
     }
@@ -405,8 +416,13 @@ export default function HomePage() {
     if (!profile || !isAdmin) return;
     setError('');
     setSuccessMsg('');
-    setSaving(true);
 
+    if (!expirationDate) {
+      setError('La fecha de vencimiento es obligatoria para registrar un producto.');
+      return;
+    }
+
+    setSaving(true);
     const parsedInitialStock = Math.max(0, Number(initialStock) || 0);
 
     const { data, error: insertError } = await supabase
@@ -418,7 +434,7 @@ export default function HomePage() {
         sale_price: Number(salePrice) || 0,
         min_stock: Number(minStock) || 5,
         manufactured_date: manufacturedDate || null,
-        expiration_date: expirationDate || null,
+        expiration_date: expirationDate,
         is_deleted: false,
       })
       .select(
@@ -449,26 +465,12 @@ export default function HomePage() {
           setSaving(false);
           return;
         }
-
-        await Promise.all([
-          fetchProductsWithStock(warehouseId),
-          fetchMovements(warehouseId),
-        ]);
-        const createdWithStock = {
-          ...data,
-          is_deleted: false,
-          stock: parsedInitialStock,
-        };
-        setSelectedQr(createdWithStock);
-        setSuccessMsg(
-          `Producto ${data.sku} creado con ${parsedInitialStock} un. de stock inicial.`
-        );
-      } else {
-        const newProd: Product = { ...data, is_deleted: false, stock: 0 };
-        setProducts((prev) => [newProd, ...prev]);
-        setSelectedQr(newProd);
-        setSuccessMsg(`Producto ${newProd.sku} creado correctamente.`);
       }
+
+      await Promise.all([
+        fetchProductsWithStock(warehouseId),
+        fetchMovements(warehouseId),
+      ]);
 
       setSku('');
       setName('');
@@ -478,6 +480,11 @@ export default function HomePage() {
       setManufacturedDate('');
       setExpirationDate('');
       skuInputRef.current?.focus();
+      setSuccessMsg(
+        parsedInitialStock > 0
+          ? `Producto ${data.sku} creado con ${parsedInitialStock} un. de stock inicial.`
+          : `Producto ${data.sku} creado correctamente.`
+      );
     }
     setSaving(false);
   }
@@ -500,6 +507,12 @@ export default function HomePage() {
     if (!editingProduct || !isAdmin) return;
     setError('');
     setSuccessMsg('');
+
+    if (!editExpirationDate) {
+      setError('La fecha de vencimiento es obligatoria.');
+      return;
+    }
+
     setUpdating(true);
 
     const { data, error: updateError } = await supabase
@@ -510,7 +523,7 @@ export default function HomePage() {
         sale_price: Number(editPrice) || 0,
         min_stock: Number(editMinStock) || 0,
         manufactured_date: editManufacturedDate || null,
-        expiration_date: editExpirationDate || null,
+        expiration_date: editExpirationDate,
       })
       .eq('id', editingProduct.id)
       .select(
@@ -521,15 +534,9 @@ export default function HomePage() {
     if (updateError) {
       setError(updateError.message);
     } else if (data) {
-      const updated: Product = {
-        ...data,
-        is_deleted: Boolean(data.is_deleted),
-        stock: editingProduct.stock,
-      };
-      setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-      if (selectedQr?.id === updated.id) setSelectedQr(updated);
+      await fetchProductsWithStock(warehouseId);
       setEditingProduct(null);
-      setSuccessMsg(`Producto ${updated.sku} actualizado correctamente.`);
+      setSuccessMsg(`Producto ${data.sku} actualizado correctamente.`);
     }
     setUpdating(false);
   }
@@ -560,7 +567,7 @@ export default function HomePage() {
     if (moveType === 'AJUSTE' && currentProd) {
       const diff = qty - currentProd.stock;
       const sign = diff > 0 ? `+${diff}` : `${diff}`;
-      finalNote = `[${currentProd.stock} → ${qty} (${sign})] ${cleanNote}`;
+      finalNote = `[${currentProd.stock} -> ${qty}, diferencia ${sign}] ${cleanNote}`;
     }
 
     const { error: moveError } = await supabase.from('movements').insert({
@@ -611,9 +618,7 @@ export default function HomePage() {
     if (updError) {
       setError(updError.message);
     } else {
-      setProducts((prev) =>
-        prev.map((p) => (p.id === product.id ? { ...p, is_deleted: newState } : p))
-      );
+      await fetchProductsWithStock(warehouseId);
       if (newState && moveProductId === product.id) setMoveProductId('');
       setSuccessMsg(
         newState
@@ -922,10 +927,11 @@ export default function HomePage() {
                 </div>
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    Fecha de vencimiento (opcional)
+                    Fecha de vencimiento (obligatoria)
                   </label>
                   <input
                     type="date"
+                    required
                     value={expirationDate}
                     onChange={(e) => setExpirationDate(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
@@ -1588,10 +1594,11 @@ export default function HomePage() {
 
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    Fecha vencimiento
+                    Fecha vencimiento (obligatoria)
                   </label>
                   <input
                     type="date"
+                    required
                     value={editExpirationDate}
                     onChange={(e) => setEditExpirationDate(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
