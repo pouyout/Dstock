@@ -206,6 +206,13 @@ function formatUnitLabel(qty: number, unit: 'un.' | 'pallet') {
   return 'un.';
 }
 
+function formatCatalogUnitLabel(qty: number, unit: 'un.' | 'pallet') {
+  if (unit === 'pallet') {
+    return qty === 1 ? 'pallet' : 'pallets';
+  }
+  return qty === 1 ? 'unidad' : 'unidades';
+}
+
 export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -241,6 +248,7 @@ export default function HomePage() {
   const [salePrice, setSalePrice] = useState('');
   const [minStock, setMinStock] = useState('5');
   const [initialStock, setInitialStock] = useState('0');
+  const [createUnit, setCreateUnit] = useState<'un.' | 'pallet'>('un.');
   const [manufacturedDate, setManufacturedDate] = useState('');
   const [expirationDate, setExpirationDate] = useState('');
   const [saving, setSaving] = useState(false);
@@ -288,6 +296,19 @@ export default function HomePage() {
     return Math.max(0, qty);
   }
 
+  function getProductUnit(product: Product): 'un.' | 'pallet' {
+    const skuKey = String(product.sku || '').toUpperCase();
+    const sameSkuIds = new Set(
+      products
+        .filter((p) => !p.is_deleted && String(p.sku || '').toUpperCase() === skuKey)
+        .map((p) => p.id)
+    );
+    const hasPalletMovement = movements.some(
+      (m) => sameSkuIds.has(m.product_id) && /pallet/i.test(m.note || '')
+    );
+    return hasPalletMovement ? 'pallet' : 'un.';
+  }
+
   function getBatchSummaryByProduct(product: Product): {
     items: BatchItem[];
     untrackedQty: number;
@@ -324,19 +345,41 @@ export default function HomePage() {
         byDate.set(batchDate, { qty: nextQty, unit: nextUnit });
         datedNetMovement += actualDelta;
       } else {
-        const delta = m.quantity - current.qty;
-        byDate.set(batchDate, { qty: Math.max(0, m.quantity), unit: nextUnit });
+        const nextQty = Math.max(0, m.quantity);
+        const delta = nextQty - current.qty;
+        byDate.set(batchDate, { qty: nextQty, unit: nextUnit });
         datedNetMovement += delta;
       }
     });
 
-    const sortedEntries = Array.from(byDate.entries())
+    let entries = Array.from(byDate.entries())
       .filter(([, data]) => data.qty > 0)
       .sort((a, b) => a[0].localeCompare(b[0]));
 
+    let totalBatchQty = entries.reduce((acc, [, data]) => acc + data.qty, 0);
+
+    if (totalBatchQty > product.stock && totalBatchQty > 0) {
+      const ratio = product.stock / totalBatchQty;
+      const scaled = entries.map(([dateKey, data]) => ({
+        dateKey,
+        qty: Math.floor(data.qty * ratio),
+        unit: data.unit,
+      }));
+      let remainder = product.stock - scaled.reduce((acc, item) => acc + item.qty, 0);
+      for (let i = 0; i < scaled.length && remainder > 0; i += 1) {
+        scaled[i].qty += 1;
+        remainder -= 1;
+      }
+      entries = scaled
+        .filter((item) => item.qty > 0)
+        .map((item) => [item.dateKey, { qty: item.qty, unit: item.unit }]);
+      totalBatchQty = entries.reduce((acc, [, data]) => acc + data.qty, 0);
+      datedNetMovement = totalBatchQty;
+    }
+
     const untrackedQty = Math.max(0, product.stock - datedNetMovement);
 
-    const items: BatchItem[] = sortedEntries.map(([dateKey, data]) => ({
+    const items: BatchItem[] = entries.map(([dateKey, data]) => ({
       dateKey,
       qty: data.qty,
       unit: formatUnitLabel(data.qty, data.unit),
@@ -593,6 +636,7 @@ export default function HomePage() {
       if (found) {
         setSelectedQr(found);
         setMoveProductId(found.id);
+        setMoveUnit(getProductUnit(found));
         setMoveExpirationDate(found.expiration_date || '');
         setMoveManufacturedDate(
           isValidManufacturedDate(found.manufactured_date)
@@ -614,6 +658,7 @@ export default function HomePage() {
 
     if (found) {
       setMoveProductId(found.id);
+      setMoveUnit(getProductUnit(found));
       setMoveExpirationDate(found.expiration_date || '');
       setMoveManufacturedDate(
         isValidManufacturedDate(found.manufactured_date)
@@ -644,6 +689,7 @@ export default function HomePage() {
     const parsedInitialStock = Math.max(0, Number(initialStock) || 0);
     const expDMY = formatDateDMY(expirationDate);
     const validFab = isValidManufacturedDate(manufacturedDate) ? manufacturedDate : null;
+    const initUnitLabel = formatCatalogUnitLabel(parsedInitialStock, createUnit);
 
     const { data, error: insertError } = await supabase
       .from('products')
@@ -678,7 +724,7 @@ export default function HomePage() {
           user_id: userId,
           type: 'ENTRADA',
           quantity: parsedInitialStock,
-          note: `+${parsedInitialStock} un. · Motivo: Ingreso de lote · Stock inicial · Venc: ${expDMY}${fabPart}`,
+          note: `+${parsedInitialStock} ${initUnitLabel} · Motivo: Ingreso de lote · Stock inicial · Venc: ${expDMY}${fabPart}`,
         });
 
         if (moveError) {
@@ -698,12 +744,13 @@ export default function HomePage() {
       setSalePrice('');
       setMinStock('5');
       setInitialStock('0');
+      setCreateUnit('un.');
       setManufacturedDate('');
       setExpirationDate('');
       skuInputRef.current?.focus();
       setSuccessMsg(
         parsedInitialStock > 0
-          ? `Sistema: Producto ${data.sku} creado con +${parsedInitialStock} un. · Venc: ${expDMY}.`
+          ? `Sistema: Producto ${data.sku} creado con +${parsedInitialStock} ${initUnitLabel} · Venc: ${expDMY}.`
           : `Sistema: Producto ${data.sku} creado correctamente.`
       );
     }
@@ -802,7 +849,7 @@ export default function HomePage() {
     const fabPart = validFab ? ` · Fab: ${formatDateDMY(validFab)}` : '';
     const detectedUnit: 'un.' | 'pallet' =
       moveUnit === 'pallet' || /pallet/i.test(cleanNote) ? 'pallet' : 'un.';
-    const unitLabel = formatUnitLabel(qty, detectedUnit);
+    const unitLabel = formatCatalogUnitLabel(qty, detectedUnit);
     const reasonTag = `Motivo: ${moveReason}`;
 
     let finalNote = '';
@@ -1106,7 +1153,7 @@ export default function HomePage() {
             </div>
 
             <form onSubmit={handleCreateProduct} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-7 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3">
                 <input
                   ref={skuInputRef}
                   type="text"
@@ -1125,6 +1172,7 @@ export default function HomePage() {
                       if (exists) {
                         setSelectedQr(exists);
                         setMoveProductId(exists.id);
+                        setMoveUnit(getProductUnit(exists));
                         setMoveExpirationDate(exists.expiration_date || '');
                         setMoveManufacturedDate(
                           isValidManufacturedDate(exists.manufactured_date)
@@ -1149,7 +1197,7 @@ export default function HomePage() {
                   placeholder="Nombre del producto"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 focus:outline-none focus:border-emerald-500"
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm lg:col-span-2 focus:outline-none focus:border-emerald-500"
                 />
                 <input
                   type="number"
@@ -1168,6 +1216,15 @@ export default function HomePage() {
                   onChange={(e) => setInitialStock(e.target.value)}
                   className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                 />
+                <select
+                  value={createUnit}
+                  onChange={(e) => setCreateUnit(e.target.value as 'un.' | 'pallet')}
+                  title="Unidad de medida del stock inicial"
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="un.">Unidades</option>
+                  <option value="pallet">Pallets</option>
+                </select>
                 <input
                   type="number"
                   min="0"
@@ -1256,23 +1313,29 @@ export default function HomePage() {
                 const nextId = e.target.value;
                 setMoveProductId(nextId);
                 const found = products.find((p) => p.id === nextId);
-                if (found?.expiration_date) {
-                  setMoveExpirationDate(found.expiration_date);
+                if (found) {
+                  setMoveUnit(getProductUnit(found));
+                  if (found.expiration_date) {
+                    setMoveExpirationDate(found.expiration_date);
+                  }
+                  setMoveManufacturedDate(
+                    isValidManufacturedDate(found.manufactured_date)
+                      ? found.manufactured_date || ''
+                      : ''
+                  );
                 }
-                setMoveManufacturedDate(
-                  isValidManufacturedDate(found?.manufactured_date)
-                    ? found?.manufactured_date || ''
-                    : ''
-                );
               }}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm lg:col-span-2 focus:outline-none focus:border-emerald-500"
             >
               <option value="">Selecciona un producto...</option>
-              {activeProducts.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.sku} — {p.name} (Stock: {p.stock})
-                </option>
-              ))}
+              {activeProducts.map((p) => {
+                const unit = getProductUnit(p);
+                return (
+                  <option key={p.id} value={p.id}>
+                    {p.sku} — {p.name} (Stock: {p.stock} {formatCatalogUnitLabel(p.stock, unit)})
+                  </option>
+                );
+              })}
             </select>
 
             <select
@@ -1323,7 +1386,7 @@ export default function HomePage() {
               onChange={(e) => setMoveUnit(e.target.value as 'un.' | 'pallet')}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             >
-              <option value="un.">Unidades (un.)</option>
+              <option value="un.">Unidades</option>
               <option value="pallet">Pallets</option>
             </select>
 
@@ -1367,7 +1430,7 @@ export default function HomePage() {
                     <span className="text-slate-300">
                       (base {selectedMoveProduct.stock},{' '}
                       {diffPreview >= 0 ? `+${diffPreview}` : diffPreview}{' '}
-                      {formatUnitLabel(Math.abs(diffPreview), moveUnit)})
+                      {formatCatalogUnitLabel(Math.abs(diffPreview), moveUnit)})
                     </span>
                   </>
                 ) : moveType === 'ENTRADA' ? (
@@ -1382,7 +1445,7 @@ export default function HomePage() {
                     </span>{' '}
                     <span className="text-slate-300">
                       (base {selectedMoveProduct.stock} +{parsedMoveQty}{' '}
-                      {formatUnitLabel(parsedMoveQty, moveUnit)})
+                      {formatCatalogUnitLabel(parsedMoveQty, moveUnit)})
                     </span>
                   </>
                 ) : (
@@ -1397,7 +1460,7 @@ export default function HomePage() {
                     </span>{' '}
                     <span className="text-slate-300">
                       (base {selectedMoveProduct.stock} -{parsedMoveQty}{' '}
-                      {formatUnitLabel(parsedMoveQty, moveUnit)})
+                      {formatCatalogUnitLabel(parsedMoveQty, moveUnit)})
                     </span>
                   </>
                 )}
@@ -1454,9 +1517,11 @@ export default function HomePage() {
                 </p>
                 <p className="text-xs text-slate-400 pt-1 print:hidden">
                   Stock actual:{' '}
-                  {products.find((p) => p.id === selectedQr.id)?.stock ??
-                    selectedQr.stock}{' '}
-                  | Stock mínimo: {selectedQr.min_stock} un.
+                  {(() => {
+                    const currentProd = products.find((p) => p.id === selectedQr.id) || selectedQr;
+                    const unit = getProductUnit(currentProd);
+                    return `${currentProd.stock} ${formatCatalogUnitLabel(currentProd.stock, unit)} | Stock mínimo: ${currentProd.min_stock} ${formatCatalogUnitLabel(currentProd.min_stock, unit)}`;
+                  })()}
                 </p>
                 {(isValidManufacturedDate(selectedQr.manufactured_date) ||
                   selectedQr.expiration_date) && (
@@ -1550,7 +1615,7 @@ export default function HomePage() {
                     <th className="px-4 py-3">SKU</th>
                     <th className="px-4 py-3">Producto</th>
                     <th className="px-4 py-3">Estado</th>
-                    <th className="px-4 py-3">Stock / Mín.</th>
+                    <th className="px-4 py-3">Pallet / Unidad</th>
                     <th className="px-4 py-3">Fechas y lotes</th>
                     <th className="px-4 py-3">Precio</th>
                     <th className="px-4 py-3 text-right">Acciones</th>
@@ -1561,6 +1626,9 @@ export default function HomePage() {
                     const status = getProductStatus(p);
                     const batch = getBatchSummaryByProduct(p);
                     const baseExpStyle = getExpirationStyle(p.expiration_date);
+                    const prodUnit = getProductUnit(p);
+                    const stockUnitLabel = formatCatalogUnitLabel(p.stock, prodUnit);
+                    const minUnitLabel = formatCatalogUnitLabel(p.min_stock, prodUnit);
 
                     return (
                       <tr
@@ -1587,11 +1655,12 @@ export default function HomePage() {
                           </span>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
-                          <span className="font-semibold">{p.stock}</span>
-                          <span className="text-slate-500 text-xs">
-                            {' '}
-                            / mín. {p.min_stock}
+                          <span className="font-semibold">
+                            {p.stock} {stockUnitLabel}
                           </span>
+                          <div className="text-slate-500 text-xs">
+                            mín. {p.min_stock} {minUnitLabel}
+                          </div>
                         </td>
                         <td className="px-4 py-3 text-xs text-slate-400">
                           <div className="space-y-0.5">
@@ -1626,7 +1695,8 @@ export default function HomePage() {
                             )}
                             {batch.untrackedQty > 0 && (
                               <div className="text-[11px] text-slate-500">
-                                Sin lote en historial: {batch.untrackedQty} un.
+                                Sin lote en historial: {batch.untrackedQty}{' '}
+                                {formatCatalogUnitLabel(batch.untrackedQty, prodUnit)}
                               </div>
                             )}
                           </div>
@@ -1717,7 +1787,7 @@ export default function HomePage() {
 
                     const movExpDate = extractExpirationFromNote(m.note);
                     const movExpStyle = getExpirationStyle(movExpDate);
-                    const movUnit = formatUnitLabel(
+                    const movUnit = formatCatalogUnitLabel(
                       m.quantity,
                       extractUnitFromNote(m.note)
                     );
