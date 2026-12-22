@@ -56,6 +56,12 @@ interface MovementRow {
   created_at: string;
 }
 
+interface BatchItem {
+  dateKey: string;
+  qty: number;
+  unit: string;
+}
+
 function formatRoleLabel(role: string | null | undefined) {
   const normalized = String(role || '').toLowerCase().trim();
   if (normalized === 'admin' || normalized === 'owner' || normalized === 'administrador') {
@@ -80,17 +86,27 @@ function formatDateDMY(value: string | null | undefined) {
 
 function getExpirationStyle(dateStr: string | null | undefined) {
   if (!dateStr) {
-    return { className: 'text-slate-400', badge: '' };
+    return { className: 'text-slate-400', badge: '', isUrgent: false };
   }
 
-  const match = String(dateStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!match) {
-    return { className: 'text-amber-300/90', badge: '' };
-  }
+  let year = 0;
+  let month = 0;
+  let day = 0;
 
-  const year = Number(match[1]);
-  const month = Number(match[2]) - 1;
-  const day = Number(match[3]);
+  const isoMatch = String(dateStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const dmyMatch = String(dateStr).trim().match(/^(\d{2})-(\d{2})-(\d{4})/);
+
+  if (isoMatch) {
+    year = Number(isoMatch[1]);
+    month = Number(isoMatch[2]) - 1;
+    day = Number(isoMatch[3]);
+  } else if (dmyMatch) {
+    day = Number(dmyMatch[1]);
+    month = Number(dmyMatch[2]) - 1;
+    year = Number(dmyMatch[3]);
+  } else {
+    return { className: 'text-amber-300/90', badge: '', isUrgent: false };
+  }
 
   const expDate = new Date(year, month, day);
   const now = new Date();
@@ -99,12 +115,12 @@ function getExpirationStyle(dateStr: string | null | undefined) {
   const diffDays = Math.round((expDate.getTime() - today.getTime()) / 86400000);
 
   if (diffDays < 0) {
-    return { className: 'text-red-400 font-semibold', badge: ' · Vencido' };
+    return { className: 'text-red-400 font-semibold', badge: ' · Vencido', isUrgent: true };
   }
   if (diffDays <= 30) {
-    return { className: 'text-red-400 font-semibold', badge: ` · ${diffDays}d` };
+    return { className: 'text-red-400 font-semibold', badge: ` · ${diffDays}d`, isUrgent: true };
   }
-  return { className: 'text-amber-300/90', badge: '' };
+  return { className: 'text-amber-300/90', badge: '', isUrgent: false };
 }
 
 function normalizeNoteDatesToDMY(note: string | null) {
@@ -121,6 +137,18 @@ function extractExpirationFromNote(note: string | null): string | null {
     return `${dmyMatch[1].slice(6, 10)}-${dmyMatch[1].slice(3, 5)}-${dmyMatch[1].slice(0, 2)}`;
   }
   return null;
+}
+
+function extractUnitFromNote(note: string | null): 'pallet' | 'un.' {
+  if (!note) return 'un.';
+  return /pallet/i.test(note) ? 'pallet' : 'un.';
+}
+
+function formatUnitLabel(qty: number, unit: 'un.' | 'pallet') {
+  if (unit === 'pallet') {
+    return qty === 1 ? 'pallet' : 'pallets';
+  }
+  return 'un.';
 }
 
 export default function HomePage() {
@@ -174,6 +202,7 @@ export default function HomePage() {
   const [moveProductId, setMoveProductId] = useState('');
   const [moveType, setMoveType] = useState<'ENTRADA' | 'SALIDA' | 'AJUSTE'>('ENTRADA');
   const [moveQty, setMoveQty] = useState('1');
+  const [moveUnit, setMoveUnit] = useState<'un.' | 'pallet'>('un.');
   const [moveExpirationDate, setMoveExpirationDate] = useState('');
   const [moveNote, setMoveNote] = useState('');
   const [moving, setMoving] = useState(false);
@@ -203,8 +232,9 @@ export default function HomePage() {
   }
 
   function getBatchSummaryByProduct(product: Product): {
-    items: string[];
+    items: BatchItem[];
     untrackedQty: number;
+    hasUrgentBatch: boolean;
   } {
     const skuKey = String(product.sku || '').toUpperCase();
     const sameSkuIds = new Set(
@@ -213,34 +243,41 @@ export default function HomePage() {
         .map((p) => p.id)
     );
 
-    const byDate = new Map<string, number>();
+    const byDate = new Map<string, { qty: number; unit: 'un.' | 'pallet' }>();
 
     movements.forEach((m) => {
       if (!sameSkuIds.has(m.product_id)) return;
       const batchDate = extractExpirationFromNote(m.note);
       if (!batchDate) return;
 
-      const current = byDate.get(batchDate) ?? 0;
+      const unit = extractUnitFromNote(m.note);
+      const current = byDate.get(batchDate) ?? { qty: 0, unit };
+      const nextUnit = unit === 'pallet' || current.unit === 'pallet' ? 'pallet' : 'un.';
+
       if (m.type === 'ENTRADA') {
-        byDate.set(batchDate, current + m.quantity);
+        byDate.set(batchDate, { qty: current.qty + m.quantity, unit: nextUnit });
       } else if (m.type === 'SALIDA') {
-        byDate.set(batchDate, Math.max(0, current - m.quantity));
+        byDate.set(batchDate, { qty: Math.max(0, current.qty - m.quantity), unit: nextUnit });
       } else {
-        byDate.set(batchDate, m.quantity);
+        byDate.set(batchDate, { qty: m.quantity, unit: nextUnit });
       }
     });
 
     const sortedEntries = Array.from(byDate.entries()).sort((a, b) =>
       a[0].localeCompare(b[0])
     );
-    const trackedSum = sortedEntries.reduce((acc, [, qty]) => acc + qty, 0);
+    const trackedSum = sortedEntries.reduce((acc, [, data]) => acc + data.qty, 0);
     const untrackedQty = Math.max(0, product.stock - trackedSum);
 
-    const items = sortedEntries.map(
-      ([dateKey, qty]) => `${qty} un. (${formatDateDMY(dateKey)})`
-    );
+    const items: BatchItem[] = sortedEntries.map(([dateKey, data]) => ({
+      dateKey,
+      qty: data.qty,
+      unit: formatUnitLabel(data.qty, data.unit),
+    }));
 
-    return { items, untrackedQty };
+    const hasUrgentBatch = items.some((b) => getExpirationStyle(b.dateKey).isUrgent);
+
+    return { items, untrackedQty, hasUrgentBatch };
   }
 
   async function fetchProductsWithStock(whId: string) {
@@ -672,12 +709,16 @@ export default function HomePage() {
 
     const currentProd = products.find((p) => p.id === moveProductId);
     const expDMY = formatDateDMY(moveExpirationDate);
-    let finalNote = `[${moveType === 'ENTRADA' ? `+${qty}` : `-${qty}`} un. · Venc: ${expDMY}] ${cleanNote}`;
+    const detectedUnit: 'un.' | 'pallet' =
+      moveUnit === 'pallet' || /pallet/i.test(cleanNote) ? 'pallet' : 'un.';
+    const unitLabel = formatUnitLabel(qty, detectedUnit);
+
+    let finalNote = `[${moveType === 'ENTRADA' ? `+${qty}` : `-${qty}`} ${unitLabel} · Venc: ${expDMY}] ${cleanNote}`;
 
     if (moveType === 'AJUSTE' && currentProd) {
       const diff = qty - currentProd.stock;
       const sign = diff > 0 ? `+${diff}` : `${diff}`;
-      finalNote = `[${currentProd.stock} -> ${qty} (${sign}) · Venc: ${expDMY}] ${cleanNote}`;
+      finalNote = `[${currentProd.stock} -> ${qty} (${sign} ${unitLabel}) · Venc: ${expDMY}] ${cleanNote}`;
     }
 
     const { error: moveError } = await supabase.from('movements').insert({
@@ -711,10 +752,10 @@ export default function HomePage() {
     setMoveQty('1');
     setSuccessMsg(
       moveType === 'SALIDA'
-        ? `Salida registrada (${qty} un. · Venc: ${expDMY}).`
+        ? `Salida registrada (${qty} ${unitLabel} · Venc: ${expDMY}).`
         : moveType === 'AJUSTE'
-        ? `Ajuste aplicado: nuevo stock ${qty} un. (Venc: ${expDMY}).`
-        : `Entrada registrada: +${qty} un. (Venc: ${expDMY}).`
+        ? `Ajuste aplicado: nuevo stock ${qty} ${unitLabel} (Venc: ${expDMY}).`
+        : `Entrada registrada: +${qty} ${unitLabel} (Venc: ${expDMY}).`
     );
     setMoving(false);
   }
@@ -1092,7 +1133,7 @@ export default function HomePage() {
 
           <form
             onSubmit={handleRegisterMovement}
-            className="grid grid-cols-1 sm:grid-cols-7 gap-3"
+            className="grid grid-cols-1 sm:grid-cols-8 gap-3"
           >
             <select
               required
@@ -1143,6 +1184,15 @@ export default function HomePage() {
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             />
 
+            <select
+              value={moveUnit}
+              onChange={(e) => setMoveUnit(e.target.value as 'un.' | 'pallet')}
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            >
+              <option value="un.">Unidades (un.)</option>
+              <option value="pallet">Pallets</option>
+            </select>
+
             <input
               type="date"
               required
@@ -1155,7 +1205,7 @@ export default function HomePage() {
             <input
               type="text"
               required
-              placeholder="Nota obligatoria (ej: Venta #102)"
+              placeholder="Nota obligatoria (ej: 2 pallets)"
               value={moveNote}
               onChange={(e) => setMoveNote(e.target.value)}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
@@ -1180,7 +1230,8 @@ export default function HomePage() {
                   <span className="text-slate-200 font-semibold">{projectedStock}</span>{' '}
                   <span className="text-slate-300">
                     (base {selectedMoveProduct.stock},{' '}
-                    {diffPreview >= 0 ? `+${diffPreview}` : diffPreview})
+                    {diffPreview >= 0 ? `+${diffPreview}` : diffPreview}{' '}
+                    {formatUnitLabel(Math.abs(diffPreview), moveUnit)})
                   </span>
                 </>
               ) : moveType === 'ENTRADA' ? (
@@ -1194,7 +1245,8 @@ export default function HomePage() {
                     {projectedStock}
                   </span>{' '}
                   <span className="text-slate-300">
-                    (base {selectedMoveProduct.stock} +{parsedMoveQty})
+                    (base {selectedMoveProduct.stock} +{parsedMoveQty}{' '}
+                    {formatUnitLabel(parsedMoveQty, moveUnit)})
                   </span>
                 </>
               ) : (
@@ -1208,7 +1260,8 @@ export default function HomePage() {
                     {projectedStock}
                   </span>{' '}
                   <span className="text-slate-300">
-                    (base {selectedMoveProduct.stock} -{parsedMoveQty})
+                    (base {selectedMoveProduct.stock} -{parsedMoveQty}{' '}
+                    {formatUnitLabel(parsedMoveQty, moveUnit)})
                   </span>
                 </>
               )}
@@ -1349,7 +1402,12 @@ export default function HomePage() {
                   {filteredProducts.map((p) => {
                     const status = getProductStatus(p);
                     const batch = getBatchSummaryByProduct(p);
-                    const expStyle = getExpirationStyle(p.expiration_date);
+                    const baseExpStyle = getExpirationStyle(p.expiration_date);
+                    const mainExpClass =
+                      baseExpStyle.isUrgent || batch.hasUrgentBatch
+                        ? 'text-red-400 font-semibold'
+                        : baseExpStyle.className;
+
                     return (
                       <tr
                         key={p.id}
@@ -1386,13 +1444,28 @@ export default function HomePage() {
                             {p.manufactured_date && (
                               <div>Fab: {formatDateDMY(p.manufactured_date)}</div>
                             )}
-                            <div className={`${expStyle.className} whitespace-nowrap`}>
+                            <div className={`${mainExpClass} whitespace-nowrap`}>
                               Venc: {formatDateDMY(p.expiration_date)}
-                              {expStyle.badge}
+                              {baseExpStyle.badge}
                             </div>
                             {batch.items.length > 0 && (
-                              <div className="text-[11px] text-slate-400">
-                                {batch.items.join(' · ')}
+                              <div className="text-[11px] flex flex-wrap gap-x-2 gap-y-0.5">
+                                {batch.items.map((item) => {
+                                  const itemStyle = getExpirationStyle(item.dateKey);
+                                  return (
+                                    <span
+                                      key={item.dateKey}
+                                      className={
+                                        itemStyle.isUrgent
+                                          ? 'text-red-400 font-semibold'
+                                          : 'text-slate-400'
+                                      }
+                                    >
+                                      {item.qty} {item.unit} ({formatDateDMY(item.dateKey)}
+                                      {itemStyle.badge})
+                                    </span>
+                                  );
+                                })}
                               </div>
                             )}
                             {batch.untrackedQty > 0 && (
@@ -1486,6 +1559,10 @@ export default function HomePage() {
                         ? 'bg-amber-500/15 text-amber-300'
                         : 'bg-sky-500/15 text-sky-400';
 
+                    const movExpDate = extractExpirationFromNote(m.note);
+                    const movExpStyle = getExpirationStyle(movExpDate);
+                    const movUnit = formatUnitLabel(m.quantity, extractUnitFromNote(m.note));
+
                     return (
                       <tr key={m.id} className="hover:bg-slate-800/40">
                         <td className="px-5 py-3 text-slate-400 whitespace-nowrap">
@@ -1523,8 +1600,19 @@ export default function HomePage() {
                             {m.type === 'SALIDA' ? 'SALIDA / VENTA' : m.type}
                           </span>
                         </td>
-                        <td className="px-5 py-3 font-semibold">{m.quantity}</td>
-                        <td className="px-5 py-3 text-slate-400">
+                        <td className="px-5 py-3 font-semibold whitespace-nowrap">
+                          {m.quantity}{' '}
+                          <span className="text-xs font-normal text-slate-400">
+                            {movUnit}
+                          </span>
+                        </td>
+                        <td
+                          className={`px-5 py-3 ${
+                            movExpStyle.isUrgent
+                              ? 'text-red-400 font-semibold'
+                              : 'text-slate-400'
+                          }`}
+                        >
                           {normalizeNoteDatesToDMY(m.note)}
                         </td>
                       </tr>
