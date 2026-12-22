@@ -78,6 +78,35 @@ function formatDateDMY(value: string | null | undefined) {
   return clean;
 }
 
+function getExpirationStyle(dateStr: string | null | undefined) {
+  if (!dateStr) {
+    return { className: 'text-slate-400', badge: '' };
+  }
+
+  const match = String(dateStr).trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) {
+    return { className: 'text-amber-300/90', badge: '' };
+  }
+
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+
+  const expDate = new Date(year, month, day);
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  const diffDays = Math.round((expDate.getTime() - today.getTime()) / 86400000);
+
+  if (diffDays < 0) {
+    return { className: 'text-red-400 font-semibold', badge: ' · Vencido' };
+  }
+  if (diffDays <= 30) {
+    return { className: 'text-red-400 font-semibold', badge: ` · ${diffDays}d` };
+  }
+  return { className: 'text-amber-300/90', badge: '' };
+}
+
 function normalizeNoteDatesToDMY(note: string | null) {
   if (!note) return '—';
   return note.replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1');
@@ -88,7 +117,9 @@ function extractExpirationFromNote(note: string | null): string | null {
   const isoMatch = note.match(/Venc:\s*(\d{4}-\d{2}-\d{2})/i);
   if (isoMatch) return isoMatch[1];
   const dmyMatch = note.match(/Venc:\s*(\d{2}-\d{2}-\d{4})/i);
-  if (dmyMatch) return `${dmyMatch[1].slice(6, 10)}-${dmyMatch[1].slice(3, 5)}-${dmyMatch[1].slice(0, 2)}`;
+  if (dmyMatch) {
+    return `${dmyMatch[1].slice(6, 10)}-${dmyMatch[1].slice(3, 5)}-${dmyMatch[1].slice(0, 2)}`;
+  }
   return null;
 }
 
@@ -171,7 +202,10 @@ export default function HomePage() {
     return Math.max(0, qty);
   }
 
-  function getBatchSummaryByProduct(product: Product): string[] {
+  function getBatchSummaryByProduct(product: Product): {
+    items: string[];
+    untrackedQty: number;
+  } {
     const skuKey = String(product.sku || '').toUpperCase();
     const sameSkuIds = new Set(
       products
@@ -196,13 +230,17 @@ export default function HomePage() {
       }
     });
 
-    if (byDate.size === 0 && product.expiration_date) {
-      return [`${product.stock} un. (${formatDateDMY(product.expiration_date)})`];
-    }
+    const sortedEntries = Array.from(byDate.entries()).sort((a, b) =>
+      a[0].localeCompare(b[0])
+    );
+    const trackedSum = sortedEntries.reduce((acc, [, qty]) => acc + qty, 0);
+    const untrackedQty = Math.max(0, product.stock - trackedSum);
 
-    return Array.from(byDate.entries()).map(
+    const items = sortedEntries.map(
       ([dateKey, qty]) => `${qty} un. (${formatDateDMY(dateKey)})`
     );
+
+    return { items, untrackedQty };
   }
 
   async function fetchProductsWithStock(whId: string) {
@@ -254,7 +292,7 @@ export default function HomePage() {
       .select('id, product_id, type, quantity, note, created_at')
       .eq('warehouse_id', whId)
       .order('created_at', { ascending: false })
-      .limit(50);
+      .limit(200);
 
     if (!movError && data) {
       setMovements(data as MovementRow[]);
@@ -658,7 +696,7 @@ export default function HomePage() {
       return;
     }
 
-    if (isAdmin && moveType === 'ENTRADA') {
+    if (isAdmin && moveType === 'ENTRADA' && !currentProd?.expiration_date) {
       await supabase
         .from('products')
         .update({ expiration_date: moveExpirationDate })
@@ -1175,8 +1213,9 @@ export default function HomePage() {
                 </>
               )}
               {moveExpirationDate && (
-                <span className="text-amber-300/90 ml-2">
+                <span className={`ml-2 ${getExpirationStyle(moveExpirationDate).className}`}>
                   · Venc. lote: {formatDateDMY(moveExpirationDate)}
+                  {getExpirationStyle(moveExpirationDate).badge}
                 </span>
               )}
             </p>
@@ -1220,8 +1259,12 @@ export default function HomePage() {
                     {selectedQr.manufactured_date &&
                       `Fab.: ${formatDateDMY(selectedQr.manufactured_date)}`}
                     {selectedQr.manufactured_date && selectedQr.expiration_date && ' · '}
-                    {selectedQr.expiration_date &&
-                      `Venc.: ${formatDateDMY(selectedQr.expiration_date)}`}
+                    {selectedQr.expiration_date && (
+                      <span className={getExpirationStyle(selectedQr.expiration_date).className}>
+                        Venc.: {formatDateDMY(selectedQr.expiration_date)}
+                        {getExpirationStyle(selectedQr.expiration_date).badge}
+                      </span>
+                    )}
                   </p>
                 )}
               </div>
@@ -1305,7 +1348,8 @@ export default function HomePage() {
                 <tbody className="divide-y divide-slate-800">
                   {filteredProducts.map((p) => {
                     const status = getProductStatus(p);
-                    const batchSummary = getBatchSummaryByProduct(p);
+                    const batch = getBatchSummaryByProduct(p);
+                    const expStyle = getExpirationStyle(p.expiration_date);
                     return (
                       <tr
                         key={p.id}
@@ -1342,12 +1386,18 @@ export default function HomePage() {
                             {p.manufactured_date && (
                               <div>Fab: {formatDateDMY(p.manufactured_date)}</div>
                             )}
-                            <div className="text-amber-300/90 whitespace-nowrap">
+                            <div className={`${expStyle.className} whitespace-nowrap`}>
                               Venc: {formatDateDMY(p.expiration_date)}
+                              {expStyle.badge}
                             </div>
-                            {batchSummary.length > 0 && (
+                            {batch.items.length > 0 && (
+                              <div className="text-[11px] text-slate-400">
+                                {batch.items.join(' · ')}
+                              </div>
+                            )}
+                            {batch.untrackedQty > 0 && (
                               <div className="text-[11px] text-slate-500">
-                                {batchSummary.join(' · ')}
+                                Sin lote en historial: {batch.untrackedQty} un.
                               </div>
                             )}
                           </div>
