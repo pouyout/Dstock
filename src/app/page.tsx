@@ -1,69 +1,1562 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
-  return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+import { useEffect, useRef, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { QRCodeSVG } from 'qrcode.react';
+import Barcode from 'react-barcode';
+import QrScanner from '@/components/QrScanner';
+import {
+  Package,
+  QrCode,
+  LogOut,
+  Plus,
+  Trash2,
+  Building2,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  RefreshCw,
+  Camera,
+  History,
+  Pencil,
+  Search,
+  X,
+  RotateCcw,
+  Printer,
+  ShieldCheck,
+  KeyRound,
+  Copy,
+  Check,
+} from 'lucide-react';
+
+interface Product {
+  id: string;
+  sku: string;
+  name: string;
+  sale_price: number;
+  min_stock: number;
+  manufactured_date: string | null;
+  expiration_date: string | null;
+  is_deleted: boolean;
+  stock: number;
+}
+
+interface Profile {
+  organization_id: string;
+  full_name: string | null;
+  role: string;
+  org_name?: string;
+}
+
+interface MovementRow {
+  id: string;
+  product_id: string;
+  type: 'ENTRADA' | 'SALIDA' | 'AJUSTE';
+  quantity: number;
+  note: string | null;
+  created_at: string;
+}
+
+function formatRoleLabel(role: string | null | undefined) {
+  const normalized = String(role || '').toLowerCase().trim();
+  if (normalized === 'admin' || normalized === 'owner' || normalized === 'administrador') {
+    return 'Administrador (a)';
+  }
+  return 'Operario';
+}
+
+export default function HomePage() {
+  const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [userId, setUserId] = useState('');
+  const [userEmail, setUserEmail] = useState('');
+  const [warehouseId, setWarehouseId] = useState('');
+  const [products, setProducts] = useState<Product[]>([]);
+  const [movements, setMovements] = useState<MovementRow[]>([]);
+  const [selectedQr, setSelectedQr] = useState<Product | null>(null);
+  const [showScanner, setShowScanner] = useState(false);
+  const [scannerMode, setScannerMode] = useState<'movement' | 'create'>('movement');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+
+  const skuInputRef = useRef<HTMLInputElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Invitación por código (admin)
+  const [showInviteModal, setShowInviteModal] = useState(false);
+  const [inviteRole, setInviteRole] = useState<'operator' | 'admin'>('operator');
+  const [generatedCode, setGeneratedCode] = useState('');
+  const [generatingCode, setGeneratingCode] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  // Canje de código (trabajador sin perfil)
+  const [joinCode, setJoinCode] = useState('');
+  const [joining, setJoining] = useState(false);
+
+  // Modal editar nombre de empresa (solo admin)
+  const [editingOrg, setEditingOrg] = useState(false);
+  const [orgNameInput, setOrgNameInput] = useState('');
+  const [savingOrg, setSavingOrg] = useState(false);
+
+  // Formulario nuevo producto
+  const [sku, setSku] = useState('');
+  const [name, setName] = useState('');
+  const [salePrice, setSalePrice] = useState('');
+  const [minStock, setMinStock] = useState('5');
+  const [initialStock, setInitialStock] = useState('0');
+  const [manufacturedDate, setManufacturedDate] = useState('');
+  const [expirationDate, setExpirationDate] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  // Modal editar producto
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [editSku, setEditSku] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editPrice, setEditPrice] = useState('');
+  const [editMinStock, setEditMinStock] = useState('5');
+  const [editManufacturedDate, setEditManufacturedDate] = useState('');
+  const [editExpirationDate, setEditExpirationDate] = useState('');
+  const [updating, setUpdating] = useState(false);
+
+  // Formulario movimiento rápido
+  const [moveProductId, setMoveProductId] = useState('');
+  const [moveType, setMoveType] = useState<'ENTRADA' | 'SALIDA' | 'AJUSTE'>('ENTRADA');
+  const [moveQty, setMoveQty] = useState('1');
+  const [moveNote, setMoveNote] = useState('');
+  const [moving, setMoving] = useState(false);
+
+  const [error, setError] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
+
+  const roleNormalized = String(profile?.role || '').toLowerCase().trim();
+  const isAdmin =
+    roleNormalized === 'admin' ||
+    roleNormalized === 'owner' ||
+    roleNormalized === 'administrador';
+  const roleLabel = formatRoleLabel(profile?.role);
+
+  async function fetchProductsWithStock(whId: string) {
+    const { data: productsData, error: prodError } = await supabase
+      .from('products')
+      .select(
+        'id, sku, name, sale_price, min_stock, manufactured_date, expiration_date, is_deleted'
+      )
+      .order('created_at', { ascending: false });
+
+    if (prodError) {
+      setError(prodError.message);
+      return;
+    }
+
+    const { data: levelsData } = await supabase
+      .from('inventory_levels')
+      .select('product_id, quantity')
+      .eq('warehouse_id', whId);
+
+    const stockMap = new Map<string, number>();
+    (levelsData || []).forEach((lvl) => {
+      stockMap.set(lvl.product_id, lvl.quantity);
+    });
+
+    const merged: Product[] = (productsData || []).map((p) => ({
+      ...p,
+      is_deleted: Boolean(p.is_deleted),
+      stock: stockMap.get(p.id) ?? 0,
+    }));
+
+    setProducts(merged);
+  }
+
+  async function fetchMovements(whId: string) {
+    const { data, error: movError } = await supabase
+      .from('movements')
+      .select('id, product_id, type, quantity, note, created_at')
+      .eq('warehouse_id', whId)
+      .order('created_at', { ascending: false })
+      .limit(30);
+
+    if (!movError && data) {
+      setMovements(data as MovementRow[]);
+    }
+  }
+
+  useEffect(() => {
+    let active = true;
+
+    async function loadDashboard() {
+      try {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (userError || !user) {
+          window.location.href = '/login';
+          return;
+        }
+
+        if (!active) return;
+        setUserId(user.id);
+        setUserEmail(user.email || '');
+
+        const { data: profileData, error: profileError } = await supabase
+          .from('profiles')
+          .select('organization_id, full_name, role')
+          .eq('id', user.id)
+          .maybeSingle();
+
+        if (profileError) {
+          if (active) setError(profileError.message);
+          return;
+        }
+
+        if (!profileData) {
+          return;
+        }
+
+        let orgName = 'Mi Empresa';
+        if (profileData.organization_id) {
+          const { data: orgData } = await supabase
+            .from('organizations')
+            .select('name')
+            .eq('id', profileData.organization_id)
+            .maybeSingle();
+          if (orgData?.name) orgName = orgData.name;
+        }
+
+        const { data: whData } = await supabase
+          .from('warehouses')
+          .select('id')
+          .eq('organization_id', profileData.organization_id)
+          .order('created_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+
+        if (active) {
+          setProfile({
+            ...profileData,
+            org_name: orgName,
+          });
+          setOrgNameInput(orgName);
+
+          if (whData) {
+            setWarehouseId(whData.id);
+            await Promise.all([
+              fetchProductsWithStock(whData.id),
+              fetchMovements(whData.id),
+            ]);
+          } else {
+            setError('No se encontró una bodega para tu empresa.');
+          }
+        }
+      } catch (err) {
+        if (active) {
+          const message =
+            err instanceof Error ? err.message : 'Error inesperado cargando el inventario.';
+          setError(message);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    loadDashboard();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function handleLogout() {
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      window.location.href = '/login';
+    }
+  }
+
+  async function handleGenerateInviteCode() {
+    if (!profile || !isAdmin) return;
+    setError('');
+    setSuccessMsg('');
+    setGeneratingCode(true);
+    setCopiedCode(false);
+
+    const randomPart = Math.random().toString(36).substring(2, 6).toUpperCase();
+    const code = `DST-${randomPart}`;
+
+    const { error: invError } = await supabase.from('team_invites').insert({
+      organization_id: profile.organization_id,
+      code,
+      role: inviteRole,
+      created_by: userId,
+    });
+
+    if (invError) {
+      setError(`No se pudo generar el código: ${invError.message}`);
+    } else {
+      setGeneratedCode(code);
+      setSuccessMsg(`Código ${code} generado. Válido por 24 horas (un solo uso).`);
+    }
+    setGeneratingCode(false);
+  }
+
+  async function handleCopyCode() {
+    if (!generatedCode) return;
+    await navigator.clipboard.writeText(generatedCode);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2000);
+  }
+
+  async function handleRedeemInvite(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = joinCode.trim().toUpperCase();
+    if (!clean) return;
+
+    setError('');
+    setSuccessMsg('');
+    setJoining(true);
+
+    const { data, error: rpcError } = await supabase.rpc('redeem_team_invite', {
+      invite_code: clean,
+    });
+
+    if (rpcError) {
+      setError(rpcError.message);
+      setJoining(false);
+      return;
+    }
+
+    if (!data?.ok) {
+      setError(data?.error || 'Código inválido o vencido.');
+      setJoining(false);
+      return;
+    }
+
+    window.location.reload();
+  }
+
+  async function handleUpdateOrganizationName(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile || !isAdmin) return;
+    const cleanName = orgNameInput.trim();
+    if (!cleanName) return;
+
+    setError('');
+    setSuccessMsg('');
+    setSavingOrg(true);
+
+    const { error: orgError } = await supabase
+      .from('organizations')
+      .update({ name: cleanName })
+      .eq('id', profile.organization_id);
+
+    if (orgError) {
+      setError(`No se pudo actualizar la empresa: ${orgError.message}`);
+    } else {
+      setProfile((prev) => (prev ? { ...prev, org_name: cleanName } : prev));
+      setEditingOrg(false);
+      setSuccessMsg(`Nombre de empresa actualizado a "${cleanName}".`);
+    }
+    setSavingOrg(false);
+  }
+
+  function handleQrScanned(code: string) {
+    setShowScanner(false);
+    const cleanCode = code.trim().toUpperCase();
+    const found = products.find((p) => !p.is_deleted && p.sku.toUpperCase() === cleanCode);
+
+    if (scannerMode === 'create') {
+      if (found) {
+        setSelectedQr(found);
+        setMoveProductId(found.id);
+        setError('');
+        setSuccessMsg(
+          `El código "${found.sku}" ya existe (${found.name}). Lo seleccioné para movimientos.`
+        );
+        return;
+      }
+      setSku(cleanCode);
+      setError('');
+      setSuccessMsg(`Código "${cleanCode}" listo. Ingresa el nombre del producto.`);
+      setTimeout(() => nameInputRef.current?.focus(), 50);
+      return;
+    }
+
+    if (found) {
+      setMoveProductId(found.id);
+      setSelectedQr(found);
+      setError('');
+      setSuccessMsg(`Producto detectado: ${found.sku} — ${found.name}`);
+    } else {
+      setSuccessMsg('');
+      setError(`No se encontró ningún producto activo con código "${cleanCode}".`);
+    }
+  }
+
+  async function handleCreateProduct(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile || !isAdmin) return;
+    setError('');
+    setSuccessMsg('');
+    setSaving(true);
+
+    const parsedInitialStock = Math.max(0, Number(initialStock) || 0);
+
+    const { data, error: insertError } = await supabase
+      .from('products')
+      .insert({
+        organization_id: profile.organization_id,
+        sku: sku.trim().toUpperCase(),
+        name: name.trim(),
+        sale_price: Number(salePrice) || 0,
+        min_stock: Number(minStock) || 5,
+        manufactured_date: manufacturedDate || null,
+        expiration_date: expirationDate || null,
+        is_deleted: false,
+      })
+      .select(
+        'id, sku, name, sale_price, min_stock, manufactured_date, expiration_date, is_deleted'
+      )
+      .single();
+
+    if (insertError) {
+      setError(insertError.message);
+      setSaving(false);
+      return;
+    }
+
+    if (data) {
+      if (parsedInitialStock > 0 && warehouseId) {
+        const { error: moveError } = await supabase.from('movements').insert({
+          organization_id: profile.organization_id,
+          product_id: data.id,
+          warehouse_id: warehouseId,
+          user_id: userId,
+          type: 'ENTRADA',
+          quantity: parsedInitialStock,
+          note: 'Stock inicial',
+        });
+
+        if (moveError) {
+          setError(`Producto creado, pero falló el stock inicial: ${moveError.message}`);
+          setSaving(false);
+          return;
+        }
+
+        await Promise.all([
+          fetchProductsWithStock(warehouseId),
+          fetchMovements(warehouseId),
+        ]);
+        const createdWithStock = {
+          ...data,
+          is_deleted: false,
+          stock: parsedInitialStock,
+        };
+        setSelectedQr(createdWithStock);
+        setSuccessMsg(
+          `Producto ${data.sku} creado con ${parsedInitialStock} un. de stock inicial.`
+        );
+      } else {
+        const newProd: Product = { ...data, is_deleted: false, stock: 0 };
+        setProducts((prev) => [newProd, ...prev]);
+        setSelectedQr(newProd);
+        setSuccessMsg(`Producto ${newProd.sku} creado correctamente.`);
+      }
+
+      setSku('');
+      setName('');
+      setSalePrice('');
+      setMinStock('5');
+      setInitialStock('0');
+      setManufacturedDate('');
+      setExpirationDate('');
+      skuInputRef.current?.focus();
+    }
+    setSaving(false);
+  }
+
+  function openEditModal(product: Product) {
+    if (!isAdmin) return;
+    setEditingProduct(product);
+    setEditSku(product.sku);
+    setEditName(product.name);
+    setEditPrice(String(product.sale_price));
+    setEditMinStock(String(product.min_stock));
+    setEditManufacturedDate(product.manufactured_date || '');
+    setEditExpirationDate(product.expiration_date || '');
+    setError('');
+    setSuccessMsg('');
+  }
+
+  async function handleUpdateProduct(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingProduct || !isAdmin) return;
+    setError('');
+    setSuccessMsg('');
+    setUpdating(true);
+
+    const { data, error: updateError } = await supabase
+      .from('products')
+      .update({
+        sku: editSku.trim().toUpperCase(),
+        name: editName.trim(),
+        sale_price: Number(editPrice) || 0,
+        min_stock: Number(editMinStock) || 0,
+        manufactured_date: editManufacturedDate || null,
+        expiration_date: editExpirationDate || null,
+      })
+      .eq('id', editingProduct.id)
+      .select(
+        'id, sku, name, sale_price, min_stock, manufactured_date, expiration_date, is_deleted'
+      )
+      .single();
+
+    if (updateError) {
+      setError(updateError.message);
+    } else if (data) {
+      const updated: Product = {
+        ...data,
+        is_deleted: Boolean(data.is_deleted),
+        stock: editingProduct.stock,
+      };
+      setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      if (selectedQr?.id === updated.id) setSelectedQr(updated);
+      setEditingProduct(null);
+      setSuccessMsg(`Producto ${updated.sku} actualizado correctamente.`);
+    }
+    setUpdating(false);
+  }
+
+  async function handleRegisterMovement(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile || !warehouseId || !moveProductId) return;
+    setError('');
+    setSuccessMsg('');
+    setMoving(true);
+
+    const qty = Number(moveQty);
+    if (!qty || qty <= 0) {
+      setError('La cantidad debe ser mayor a 0.');
+      setMoving(false);
+      return;
+    }
+
+    const { error: moveError } = await supabase.from('movements').insert({
+      organization_id: profile.organization_id,
+      product_id: moveProductId,
+      warehouse_id: warehouseId,
+      user_id: userId,
+      type: moveType,
+      quantity: qty,
+      note: moveNote.trim() || null,
+    });
+
+    if (moveError) {
+      setError(moveError.message);
+    } else {
+      await Promise.all([
+        fetchProductsWithStock(warehouseId),
+        fetchMovements(warehouseId),
+      ]);
+      setMoveNote('');
+      setMoveQty('1');
+      setSuccessMsg(
+        moveType === 'SALIDA'
+          ? 'Venta / salida registrada y stock actualizado.'
+          : `Movimiento de ${moveType} registrado y stock actualizado.`
+      );
+    }
+    setMoving(false);
+  }
+
+  async function handleToggleDeleteProduct(product: Product) {
+    if (!isAdmin) return;
+    const newState = !product.is_deleted;
+    if (newState) {
+      const confirmed = window.confirm(
+        `¿Deseas marcar "${product.sku} — ${product.name}" como ELIMINADO?`
+      );
+      if (!confirmed) return;
+    }
+
+    const { error: updError } = await supabase
+      .from('products')
+      .update({ is_deleted: newState })
+      .eq('id', product.id);
+
+    if (updError) {
+      setError(updError.message);
+    } else {
+      setProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? { ...p, is_deleted: newState } : p))
+      );
+      if (newState && moveProductId === product.id) setMoveProductId('');
+      setSuccessMsg(
+        newState
+          ? `Producto ${product.sku} marcado como ELIMINADO.`
+          : `Producto ${product.sku} restaurado al catálogo.`
+      );
+    }
+  }
+
+  function getProductStatus(product: Product) {
+    if (product.is_deleted) {
+      return {
+        label: 'ELIMINADO',
+        className: 'bg-red-500/20 text-red-400 border border-red-500/30',
+      };
+    }
+
+    const hasSalida = movements.some(
+      (m) => m.product_id === product.id && m.type === 'SALIDA'
+    );
+
+    if (product.stock <= 0) {
+      if (hasSalida) {
+        return {
+          label: 'VENDIDO',
+          className: 'bg-amber-500/20 text-amber-300 border border-amber-500/30',
+        };
+      }
+      return {
+        label: 'SIN STOCK',
+        className: 'bg-rose-500/15 text-rose-400 border border-rose-500/30',
+      };
+    }
+
+    if (product.stock <= product.min_stock) {
+      return {
+        label: 'STOCK BAJO',
+        className: 'bg-yellow-500/15 text-yellow-300 border border-yellow-500/30',
+      };
+    }
+
+    return {
+      label: 'DISPONIBLE',
+      className: 'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30',
+    };
+  }
+
+  const activeProducts = products.filter((p) => !p.is_deleted);
+
+  const filteredProducts = products.filter((p) => {
+    const status = getProductStatus(p).label;
+    if (statusFilter !== 'ALL' && status !== statusFilter) return false;
+
+    const q = searchTerm.trim().toLowerCase();
+    if (!q) return true;
+
+    const skuText = String(p.sku ?? '').toLowerCase();
+    const nameText = String(p.name ?? '').toLowerCase();
+    return skuText.includes(q) || nameText.includes(q);
+  });
+
+  if (loading) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center">
+        Cargando tu inventario...
+      </main>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-5">
+          <div className="space-y-1 text-center">
+            <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-emerald-500/15 text-emerald-400 mb-2">
+              <KeyRound className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-bold">Vincular a una empresa</h1>
+            <p className="text-sm text-slate-400">
+              Ingresa el código que te dio tu administrador para entrar a DStock.
+            </p>
+          </div>
+
+          {error && (
+            <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm p-3 rounded-lg">
+              {error}
+            </div>
+          )}
+
+          <form onSubmit={handleRedeemInvite} className="space-y-4">
+            <input
+              type="text"
+              required
+              placeholder="Ej: DST-7K4M"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-3 text-center font-mono text-lg tracking-widest uppercase focus:outline-none focus:border-emerald-500"
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+            <button
+              type="submit"
+              disabled={joining || !joinCode.trim()}
+              className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-3 rounded-lg transition cursor-pointer"
+            >
+              {joining ? 'Vinculando...' : 'Canjear código'}
+            </button>
+          </form>
+
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="w-full text-sm text-slate-400 hover:text-red-300 transition cursor-pointer pt-2"
           >
-            Documentation
-          </a>
+            Cerrar sesión ({userEmail})
+          </button>
         </div>
       </main>
-    </div>
+    );
+  }
+
+  return (
+    <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
+      <div className="max-w-6xl mx-auto space-y-6">
+        {/* Encabezado */}
+        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-5">
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
+              <QrCode className="w-7 h-7 text-emerald-400" />
+              DStock
+            </h1>
+            <div className="text-sm text-slate-400 flex flex-wrap items-center gap-2 mt-1">
+              <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="font-medium text-slate-200">
+                {profile.org_name || 'Mi Empresa'}
+              </span>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOrgNameInput(profile.org_name || 'Mi Empresa');
+                    setEditingOrg(true);
+                  }}
+                  className="text-slate-400 hover:text-emerald-400 p-1 rounded hover:bg-slate-900 transition cursor-pointer"
+                  title="Cambiar nombre de la empresa"
+                >
+                  <Pencil className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <span>·</span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-emerald-300">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                {roleLabel}
+              </span>
+              <span>·</span>
+              <span>{profile.full_name || userEmail || 'Usuario'}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setGeneratedCode('');
+                  setCopiedCode(false);
+                  setShowInviteModal(true);
+                }}
+                className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 transition w-fit cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4" />
+                Generar código
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg bg-slate-900 hover:bg-red-500/20 border border-slate-800 hover:border-red-500/40 text-slate-300 hover:text-red-300 transition w-fit cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              Cerrar sesión
+            </button>
+          </div>
+        </header>
+
+        {error && (
+          <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm p-3 rounded-lg">
+            {error}
+          </div>
+        )}
+
+        {successMsg && (
+          <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-sm p-3 rounded-lg">
+            {successMsg}
+          </div>
+        )}
+
+        {/* Formulario para registrar nuevo producto (solo admin) */}
+        {isAdmin && (
+          <section className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-base font-semibold flex items-center gap-2">
+                <Plus className="w-4 h-4 text-emerald-400" />
+                Registrar nuevo producto
+              </h2>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setScannerMode('create');
+                  setShowScanner(true);
+                }}
+                className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30 cursor-pointer"
+              >
+                <Camera className="w-4 h-4" />
+                Escanear para agregar
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateProduct} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-7 gap-3">
+                <input
+                  ref={skuInputRef}
+                  type="text"
+                  required
+                  placeholder="SKU / Cód. barras (pistola o RF)"
+                  value={sku}
+                  onChange={(e) => setSku(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      const clean = sku.trim().toUpperCase();
+                      setSku(clean);
+                      const exists = products.find(
+                        (p) => !p.is_deleted && p.sku.toUpperCase() === clean
+                      );
+                      if (exists) {
+                        setSelectedQr(exists);
+                        setMoveProductId(exists.id);
+                        setError('');
+                        setSuccessMsg(
+                          `El código "${exists.sku}" ya existe (${exists.name}). Lo seleccioné para movimientos.`
+                        );
+                      } else {
+                        nameInputRef.current?.focus();
+                      }
+                    }
+                  }}
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+                <input
+                  ref={nameInputRef}
+                  type="text"
+                  required
+                  placeholder="Nombre del producto"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 focus:outline-none focus:border-emerald-500"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="Precio venta ($)"
+                  value={salePrice}
+                  onChange={(e) => setSalePrice(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="Stock inicial"
+                  title="Cantidad inicial en bodega"
+                  value={initialStock}
+                  onChange={(e) => setInitialStock(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+                <input
+                  type="number"
+                  min="0"
+                  placeholder="Stock mín."
+                  title="Stock mínimo de alerta"
+                  value={minStock}
+                  onChange={(e) => setMinStock(e.target.value)}
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg transition cursor-pointer"
+                >
+                  {saving ? 'Guardando...' : 'Agregar'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Fecha de fabricación (opcional)
+                  </label>
+                  <input
+                    type="date"
+                    value={manufacturedDate}
+                    onChange={(e) => setManufacturedDate(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Fecha de vencimiento (opcional)
+                  </label>
+                  <input
+                    type="date"
+                    value={expirationDate}
+                    onChange={(e) => setExpirationDate(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+            </form>
+          </section>
+        )}
+
+        {/* Formulario de Movimiento de Stock con botón de Escáner */}
+        <section className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-base font-semibold flex items-center gap-2">
+              {moveType === 'ENTRADA' && (
+                <ArrowDownCircle className="w-4 h-4 text-emerald-400" />
+              )}
+              {moveType === 'SALIDA' && (
+                <ArrowUpCircle className="w-4 h-4 text-amber-400" />
+              )}
+              {moveType === 'AJUSTE' && (
+                <RefreshCw className="w-4 h-4 text-sky-400" />
+              )}
+              Registrar movimiento de stock
+            </h2>
+
+            <button
+              type="button"
+              onClick={() => {
+                setScannerMode('movement');
+                setShowScanner(true);
+              }}
+              className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30 cursor-pointer"
+            >
+              <Camera className="w-4 h-4" />
+              Escanear QR / Barras
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleRegisterMovement}
+            className="grid grid-cols-1 sm:grid-cols-6 gap-3"
+          >
+            <select
+              required
+              value={moveProductId}
+              onChange={(e) => setMoveProductId(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 focus:outline-none focus:border-emerald-500"
+            >
+              <option value="">Selecciona un producto...</option>
+              {activeProducts.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.sku} — {p.name} (Stock: {p.stock})
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={moveType}
+              onChange={(e) =>
+                setMoveType(e.target.value as 'ENTRADA' | 'SALIDA' | 'AJUSTE')
+              }
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            >
+              <option value="ENTRADA">ENTRADA (+)</option>
+              <option value="SALIDA">SALIDA / VENTA (-)</option>
+              <option value="AJUSTE">AJUSTE (=)</option>
+            </select>
+
+            <input
+              type="number"
+              min="1"
+              required
+              placeholder="Cantidad"
+              value={moveQty}
+              onChange={(e) => setMoveQty(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            />
+
+            <input
+              type="text"
+              placeholder="Nota (ej: Venta #102)"
+              value={moveNote}
+              onChange={(e) => setMoveNote(e.target.value)}
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+            />
+
+            <button
+              type="submit"
+              disabled={moving || !moveProductId}
+              className="bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg transition cursor-pointer"
+            >
+              {moving ? 'Aplicando...' : 'Aplicar'}
+            </button>
+          </form>
+        </section>
+
+        {/* Vista previa QR + Código de barras */}
+        {selectedQr && (
+          <section
+            id="print-label-area"
+            className="bg-slate-900 border border-emerald-500/40 rounded-xl p-6 flex flex-col md:flex-row items-center justify-between gap-6"
+          >
+            <div className="flex flex-col md:flex-row items-center gap-6">
+              <div className="flex flex-wrap items-center justify-center gap-4">
+                <div className="bg-white p-3 rounded-lg">
+                  <QRCodeSVG value={selectedQr.sku} size={110} />
+                </div>
+                <div className="bg-white px-3 py-2 rounded-lg flex items-center justify-center">
+                  <Barcode
+                    value={selectedQr.sku}
+                    height={60}
+                    width={1.6}
+                    fontSize={13}
+                    margin={4}
+                  />
+                </div>
+              </div>
+              <div className="space-y-1 text-center md:text-left">
+                <h2 className="text-lg font-bold">{selectedQr.name}</h2>
+                <p className="text-sm text-slate-400">SKU / Código: {selectedQr.sku}</p>
+                <p className="text-sm text-emerald-400 font-semibold">
+                  Precio venta: ${Number(selectedQr.sale_price).toLocaleString('es-CL')}
+                </p>
+                <p className="text-xs text-slate-400 pt-1 print:hidden">
+                  Stock actual:{' '}
+                  {products.find((p) => p.id === selectedQr.id)?.stock ??
+                    selectedQr.stock}{' '}
+                  | Stock mínimo: {selectedQr.min_stock} un.
+                </p>
+                {(selectedQr.manufactured_date || selectedQr.expiration_date) && (
+                  <p className="text-xs text-slate-400">
+                    {selectedQr.manufactured_date &&
+                      `Fab.: ${selectedQr.manufactured_date}`}
+                    {selectedQr.manufactured_date && selectedQr.expiration_date && ' · '}
+                    {selectedQr.expiration_date &&
+                      `Venc.: ${selectedQr.expiration_date}`}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="print:hidden flex items-center gap-2 text-sm font-semibold px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 transition cursor-pointer shrink-0"
+            >
+              <Printer className="w-4 h-4" />
+              Imprimir etiqueta
+            </button>
+          </section>
+        )}
+
+        {/* Tabla de productos */}
+        <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <h2 className="text-base font-semibold flex items-center gap-2">
+              <Package className="w-4 h-4 text-emerald-400" />
+              Catálogo de productos ({filteredProducts.length})
+            </h2>
+
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500"
+              >
+                <option value="ALL">Todos los estados</option>
+                <option value="DISPONIBLE">DISPONIBLE</option>
+                <option value="STOCK BAJO">STOCK BAJO</option>
+                <option value="SIN STOCK">SIN STOCK</option>
+                <option value="VENDIDO">VENDIDO</option>
+                <option value="ELIMINADO">ELIMINADO</option>
+              </select>
+
+              <div className="relative w-full sm:w-64">
+                <Search className="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Buscar por SKU o nombre..."
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-9 pr-8 py-1.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm('')}
+                    className="text-slate-400 hover:text-white absolute right-2.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                    title="Limpiar búsqueda"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {filteredProducts.length === 0 ? (
+            <p className="p-6 text-sm text-slate-400 text-center">
+              {products.length === 0
+                ? 'Aún no tienes productos registrados. Agrega el primero arriba.'
+                : 'No hay productos que coincidan con tu búsqueda.'}
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-slate-950/60 text-slate-400 text-xs uppercase">
+                  <tr>
+                    <th className="px-4 py-3">SKU</th>
+                    <th className="px-4 py-3">Producto</th>
+                    <th className="px-4 py-3">Estado</th>
+                    <th className="px-4 py-3">Stock / Mín.</th>
+                    <th className="px-4 py-3">Fechas</th>
+                    <th className="px-4 py-3">Precio</th>
+                    <th className="px-4 py-3 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {filteredProducts.map((p) => {
+                    const status = getProductStatus(p);
+                    return (
+                      <tr
+                        key={p.id}
+                        className={`hover:bg-slate-800/40 ${
+                          p.is_deleted ? 'opacity-60' : ''
+                        }`}
+                      >
+                        <td className="px-4 py-3 font-mono text-emerald-400">
+                          {p.sku}
+                        </td>
+                        <td
+                          className={`px-4 py-3 font-medium ${
+                            p.is_deleted ? 'line-through text-slate-400' : ''
+                          }`}
+                        >
+                          {p.name}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${status.className}`}
+                          >
+                            {status.label}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className="font-semibold">{p.stock}</span>
+                          <span className="text-slate-500 text-xs">
+                            {' '}
+                            / mín. {p.min_stock}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
+                          {p.manufactured_date || p.expiration_date ? (
+                            <div className="space-y-0.5">
+                              {p.manufactured_date && (
+                                <div>Fab: {p.manufactured_date}</div>
+                              )}
+                              {p.expiration_date && (
+                                <div className="text-amber-300/90">
+                                  Venc: {p.expiration_date}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          ${Number(p.sale_price).toLocaleString('es-CL')}
+                        </td>
+                        <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
+                          <button
+                            onClick={() => setSelectedQr(p)}
+                            className="text-xs px-2.5 py-1 rounded bg-sky-500/10 text-sky-400 hover:bg-sky-500/20 cursor-pointer"
+                          >
+                            Ver códigos
+                          </button>
+                          {isAdmin && !p.is_deleted && (
+                            <button
+                              onClick={() => openEditModal(p)}
+                              className="text-xs p-1.5 rounded text-slate-300 hover:text-amber-400 hover:bg-amber-500/10 inline-flex align-middle cursor-pointer"
+                              title="Editar producto"
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                          )}
+                          {isAdmin && (
+                            <button
+                              onClick={() => handleToggleDeleteProduct(p)}
+                              className={`text-xs p-1.5 rounded inline-flex align-middle cursor-pointer ${
+                                p.is_deleted
+                                  ? 'text-emerald-400 hover:bg-emerald-500/10'
+                                  : 'text-slate-400 hover:text-red-400 hover:bg-red-500/10'
+                              }`}
+                              title={
+                                p.is_deleted
+                                  ? 'Restaurar producto'
+                                  : 'Marcar como eliminado'
+                              }
+                            >
+                              {p.is_deleted ? (
+                                <RotateCcw className="w-4 h-4" />
+                              ) : (
+                                <Trash2 className="w-4 h-4" />
+                              )}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        {/* Historial de movimientos */}
+        <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+            <h2 className="text-base font-semibold flex items-center gap-2">
+              <History className="w-4 h-4 text-sky-400" />
+              Últimos movimientos ({movements.length})
+            </h2>
+          </div>
+
+          {movements.length === 0 ? (
+            <p className="p-6 text-sm text-slate-400 text-center">
+              Aún no hay movimientos registrados en esta bodega.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm text-left">
+                <thead className="bg-slate-950/60 text-slate-400 text-xs uppercase">
+                  <tr>
+                    <th className="px-5 py-3">Fecha</th>
+                    <th className="px-5 py-3">Producto</th>
+                    <th className="px-5 py-3">Tipo</th>
+                    <th className="px-5 py-3">Cantidad</th>
+                    <th className="px-5 py-3">Nota</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {movements.map((m) => {
+                    const prod = products.find((p) => p.id === m.product_id);
+                    const badgeClass =
+                      m.type === 'ENTRADA'
+                        ? 'bg-emerald-500/15 text-emerald-400'
+                        : m.type === 'SALIDA'
+                        ? 'bg-amber-500/15 text-amber-300'
+                        : 'bg-sky-500/15 text-sky-400';
+
+                    return (
+                      <tr key={m.id} className="hover:bg-slate-800/40">
+                        <td className="px-5 py-3 text-slate-400 whitespace-nowrap">
+                          {new Date(m.created_at).toLocaleString('es-CL', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </td>
+                        <td className="px-5 py-3 font-medium">
+                          {prod ? (
+                            <>
+                              <span className="font-mono text-emerald-400 mr-2">
+                                {prod.sku}
+                              </span>
+                              <span
+                                className={
+                                  prod.is_deleted
+                                    ? 'line-through text-slate-500'
+                                    : ''
+                                }
+                              >
+                                {prod.name}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-slate-500">Producto eliminado</span>
+                          )}
+                        </td>
+                        <td className="px-5 py-3">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-xs font-semibold ${badgeClass}`}
+                          >
+                            {m.type === 'SALIDA' ? 'SALIDA / VENTA' : m.type}
+                          </span>
+                        </td>
+                        <td className="px-5 py-3 font-semibold">{m.quantity}</td>
+                        <td className="px-5 py-3 text-slate-400">
+                          {m.note || '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Modal Generar Código de Vinculación (solo admin) */}
+      {showInviteModal && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-slate-100">
+                Generar código de equipo
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowInviteModal(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Rol del trabajador
+                </label>
+                <select
+                  value={inviteRole}
+                  onChange={(e) => setInviteRole(e.target.value as 'operator' | 'admin')}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="operator">Operario</option>
+                  <option value="admin">Administrador (a)</option>
+                </select>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleGenerateInviteCode}
+                disabled={generatingCode}
+                className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2.5 rounded-lg transition cursor-pointer"
+              >
+                {generatingCode ? 'Generando...' : 'Crear código (24h · 1 uso)'}
+              </button>
+
+              {generatedCode && (
+                <div className="bg-slate-950 border border-emerald-500/40 rounded-xl p-4 flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs text-slate-400">Comparte este código:</p>
+                    <p className="font-mono text-2xl font-bold tracking-widest text-emerald-400">
+                      {generatedCode}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 cursor-pointer"
+                  >
+                    {copiedCode ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-400" />
+                        Copiado
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-4 h-4" />
+                        Copiar
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Cambiar Nombre de Empresa (solo admin) */}
+      {editingOrg && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-slate-100">
+                Cambiar nombre de la empresa
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingOrg(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateOrganizationName} className="space-y-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Nombre comercial
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={orgNameInput}
+                  onChange={(e) => setOrgNameInput(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingOrg(false)}
+                  className="px-4 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingOrg}
+                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 cursor-pointer"
+                >
+                  {savingOrg ? 'Guardando...' : 'Guardar'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal de Edición de Producto (solo admin) */}
+      {editingProduct && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-slate-100">
+                Editar producto
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingProduct(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateProduct} className="space-y-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  SKU / Código de barras
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editSku}
+                  onChange={(e) => setEditSku(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Nombre del producto
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Precio venta ($)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={editPrice}
+                    onChange={(e) => setEditPrice(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Stock mínimo
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    required
+                    value={editMinStock}
+                    onChange={(e) => setEditMinStock(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Fecha fabricación
+                  </label>
+                  <input
+                    type="date"
+                    value={editManufacturedDate}
+                    onChange={(e) => setEditManufacturedDate(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Fecha vencimiento
+                  </label>
+                  <input
+                    type="date"
+                    value={editExpirationDate}
+                    onChange={(e) => setEditExpirationDate(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingProduct(null)}
+                  className="px-4 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={updating}
+                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 cursor-pointer"
+                >
+                  {updating ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal del Escáner QR / Código de barras */}
+      {showScanner && (
+        <QrScanner
+          onScanSuccess={handleQrScanned}
+          onClose={() => setShowScanner(false)}
+        />
+      )}
+    </main>
   );
 }
