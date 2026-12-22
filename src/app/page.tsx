@@ -64,6 +64,34 @@ function formatRoleLabel(role: string | null | undefined) {
   return 'Operario';
 }
 
+function formatDateDMY(value: string | null | undefined) {
+  if (!value) return '—';
+  const clean = String(value).trim();
+  const isoMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[3]}-${isoMatch[2]}-${isoMatch[1]}`;
+  }
+  const dmyMatch = clean.match(/^(\d{2})-(\d{2})-(\d{4})/);
+  if (dmyMatch) {
+    return clean;
+  }
+  return clean;
+}
+
+function normalizeNoteDatesToDMY(note: string | null) {
+  if (!note) return '—';
+  return note.replace(/(\d{4})-(\d{2})-(\d{2})/g, '$3-$2-$1');
+}
+
+function extractExpirationFromNote(note: string | null): string | null {
+  if (!note) return null;
+  const isoMatch = note.match(/Venc:\s*(\d{4}-\d{2}-\d{2})/i);
+  if (isoMatch) return isoMatch[1];
+  const dmyMatch = note.match(/Venc:\s*(\d{2}-\d{2}-\d{4})/i);
+  if (dmyMatch) return `${dmyMatch[1].slice(6, 10)}-${dmyMatch[1].slice(3, 5)}-${dmyMatch[1].slice(0, 2)}`;
+  return null;
+}
+
 export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -143,6 +171,40 @@ export default function HomePage() {
     return Math.max(0, qty);
   }
 
+  function getBatchSummaryByProduct(product: Product): string[] {
+    const skuKey = String(product.sku || '').toUpperCase();
+    const sameSkuIds = new Set(
+      products
+        .filter((p) => !p.is_deleted && String(p.sku || '').toUpperCase() === skuKey)
+        .map((p) => p.id)
+    );
+
+    const byDate = new Map<string, number>();
+
+    movements.forEach((m) => {
+      if (!sameSkuIds.has(m.product_id)) return;
+      const batchDate = extractExpirationFromNote(m.note);
+      if (!batchDate) return;
+
+      const current = byDate.get(batchDate) ?? 0;
+      if (m.type === 'ENTRADA') {
+        byDate.set(batchDate, current + m.quantity);
+      } else if (m.type === 'SALIDA') {
+        byDate.set(batchDate, Math.max(0, current - m.quantity));
+      } else {
+        byDate.set(batchDate, m.quantity);
+      }
+    });
+
+    if (byDate.size === 0 && product.expiration_date) {
+      return [`${product.stock} un. (${formatDateDMY(product.expiration_date)})`];
+    }
+
+    return Array.from(byDate.entries()).map(
+      ([dateKey, qty]) => `${qty} un. (${formatDateDMY(dateKey)})`
+    );
+  }
+
   async function fetchProductsWithStock(whId: string) {
     const { data: productsData, error: prodError } = await supabase
       .from('products')
@@ -192,7 +254,7 @@ export default function HomePage() {
       .select('id, product_id, type, quantity, note, created_at')
       .eq('warehouse_id', whId)
       .order('created_at', { ascending: false })
-      .limit(30);
+      .limit(50);
 
     if (!movError && data) {
       setMovements(data as MovementRow[]);
@@ -427,6 +489,7 @@ export default function HomePage() {
 
     setSaving(true);
     const parsedInitialStock = Math.max(0, Number(initialStock) || 0);
+    const expDMY = formatDateDMY(expirationDate);
 
     const { data, error: insertError } = await supabase
       .from('products')
@@ -460,7 +523,7 @@ export default function HomePage() {
           user_id: userId,
           type: 'ENTRADA',
           quantity: parsedInitialStock,
-          note: `[Venc: ${expirationDate}] Stock inicial`,
+          note: `[+${parsedInitialStock} un. · Venc: ${expDMY}] Stock inicial`,
         });
 
         if (moveError) {
@@ -485,7 +548,7 @@ export default function HomePage() {
       skuInputRef.current?.focus();
       setSuccessMsg(
         parsedInitialStock > 0
-          ? `Producto ${data.sku} creado con ${parsedInitialStock} un. de stock inicial.`
+          ? `Producto ${data.sku} creado con ${parsedInitialStock} un. (Venc: ${expDMY}).`
           : `Producto ${data.sku} creado correctamente.`
       );
     }
@@ -570,12 +633,13 @@ export default function HomePage() {
     setMoving(true);
 
     const currentProd = products.find((p) => p.id === moveProductId);
-    let finalNote = `[Venc: ${moveExpirationDate}] ${cleanNote}`;
+    const expDMY = formatDateDMY(moveExpirationDate);
+    let finalNote = `[${moveType === 'ENTRADA' ? `+${qty}` : `-${qty}`} un. · Venc: ${expDMY}] ${cleanNote}`;
 
     if (moveType === 'AJUSTE' && currentProd) {
       const diff = qty - currentProd.stock;
       const sign = diff > 0 ? `+${diff}` : `${diff}`;
-      finalNote = `[${currentProd.stock} -> ${qty}, diferencia ${sign} | Venc: ${moveExpirationDate}] ${cleanNote}`;
+      finalNote = `[${currentProd.stock} -> ${qty} (${sign}) · Venc: ${expDMY}] ${cleanNote}`;
     }
 
     const { error: moveError } = await supabase.from('movements').insert({
@@ -594,7 +658,7 @@ export default function HomePage() {
       return;
     }
 
-    if (isAdmin) {
+    if (isAdmin && moveType === 'ENTRADA') {
       await supabase
         .from('products')
         .update({ expiration_date: moveExpirationDate })
@@ -609,10 +673,10 @@ export default function HomePage() {
     setMoveQty('1');
     setSuccessMsg(
       moveType === 'SALIDA'
-        ? 'Venta / salida registrada y stock actualizado.'
+        ? `Salida registrada (${qty} un. · Venc: ${expDMY}).`
         : moveType === 'AJUSTE'
-        ? `Ajuste aplicado: nuevo stock fijado en ${qty} un.`
-        : `Movimiento de ${moveType} registrado y stock actualizado.`
+        ? `Ajuste aplicado: nuevo stock ${qty} un. (Venc: ${expDMY}).`
+        : `Entrada registrada: +${qty} un. (Venc: ${expDMY}).`
     );
     setMoving(false);
   }
@@ -945,7 +1009,7 @@ export default function HomePage() {
                 </div>
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    Fecha de vencimiento (obligatoria)
+                    Fecha de vencimiento (obligatoria · DD-MM-AAAA)
                   </label>
                   <input
                     type="date"
@@ -1044,7 +1108,7 @@ export default function HomePage() {
             <input
               type="date"
               required
-              title="Fecha de vencimiento (obligatoria)"
+              title="Fecha de vencimiento del lote (obligatoria)"
               value={moveExpirationDate}
               onChange={(e) => setMoveExpirationDate(e.target.value)}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
@@ -1110,6 +1174,11 @@ export default function HomePage() {
                   </span>
                 </>
               )}
+              {moveExpirationDate && (
+                <span className="text-amber-300/90 ml-2">
+                  · Venc. lote: {formatDateDMY(moveExpirationDate)}
+                </span>
+              )}
             </p>
           )}
         </section>
@@ -1149,10 +1218,10 @@ export default function HomePage() {
                 {(selectedQr.manufactured_date || selectedQr.expiration_date) && (
                   <p className="text-xs text-slate-400">
                     {selectedQr.manufactured_date &&
-                      `Fab.: ${selectedQr.manufactured_date}`}
+                      `Fab.: ${formatDateDMY(selectedQr.manufactured_date)}`}
                     {selectedQr.manufactured_date && selectedQr.expiration_date && ' · '}
                     {selectedQr.expiration_date &&
-                      `Venc.: ${selectedQr.expiration_date}`}
+                      `Venc.: ${formatDateDMY(selectedQr.expiration_date)}`}
                   </p>
                 )}
               </div>
@@ -1228,7 +1297,7 @@ export default function HomePage() {
                     <th className="px-4 py-3">Producto</th>
                     <th className="px-4 py-3">Estado</th>
                     <th className="px-4 py-3">Stock / Mín.</th>
-                    <th className="px-4 py-3">Fechas</th>
+                    <th className="px-4 py-3">Fechas y lotes</th>
                     <th className="px-4 py-3">Precio</th>
                     <th className="px-4 py-3 text-right">Acciones</th>
                   </tr>
@@ -1236,6 +1305,7 @@ export default function HomePage() {
                 <tbody className="divide-y divide-slate-800">
                   {filteredProducts.map((p) => {
                     const status = getProductStatus(p);
+                    const batchSummary = getBatchSummaryByProduct(p);
                     return (
                       <tr
                         key={p.id}
@@ -1267,21 +1337,20 @@ export default function HomePage() {
                             / mín. {p.min_stock}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">
-                          {p.manufactured_date || p.expiration_date ? (
-                            <div className="space-y-0.5">
-                              {p.manufactured_date && (
-                                <div>Fab: {p.manufactured_date}</div>
-                              )}
-                              {p.expiration_date && (
-                                <div className="text-amber-300/90">
-                                  Venc: {p.expiration_date}
-                                </div>
-                              )}
+                        <td className="px-4 py-3 text-xs text-slate-400">
+                          <div className="space-y-0.5">
+                            {p.manufactured_date && (
+                              <div>Fab: {formatDateDMY(p.manufactured_date)}</div>
+                            )}
+                            <div className="text-amber-300/90 whitespace-nowrap">
+                              Venc: {formatDateDMY(p.expiration_date)}
                             </div>
-                          ) : (
-                            '—'
-                          )}
+                            {batchSummary.length > 0 && (
+                              <div className="text-[11px] text-slate-500">
+                                {batchSummary.join(' · ')}
+                              </div>
+                            )}
+                          </div>
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
                           ${Number(p.sale_price).toLocaleString('es-CL')}
@@ -1406,7 +1475,7 @@ export default function HomePage() {
                         </td>
                         <td className="px-5 py-3 font-semibold">{m.quantity}</td>
                         <td className="px-5 py-3 text-slate-400">
-                          {m.note || '—'}
+                          {normalizeNoteDatesToDMY(m.note)}
                         </td>
                       </tr>
                     );
