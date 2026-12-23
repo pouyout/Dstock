@@ -339,6 +339,7 @@ export default function HomePage() {
   const [moveReason, setMoveReason] = useState<string>(MOVEMENT_REASONS.ENTRADA[0]);
   const [moveQty, setMoveQty] = useState('1');
   const [moveUnit, setMoveUnit] = useState<'un.' | 'pallet'>('un.');
+  const [moveLooseUnits, setMoveLooseUnits] = useState('0');
   const [moveManufacturedDate, setMoveManufacturedDate] = useState('');
   const [moveExpirationDate, setMoveExpirationDate] = useState('');
   const [moveNote, setMoveNote] = useState('');
@@ -361,6 +362,10 @@ export default function HomePage() {
 
   const selectedMoveProduct = products.find((p) => p.id === moveProductId) || null;
   const parsedMoveQty = Number(moveQty) || 0;
+  const parsedLooseUnits =
+    moveType === 'AJUSTE' && moveUnit === 'pallet'
+      ? Math.max(0, Number(moveLooseUnits) || 0)
+      : 0;
 
   useEffect(() => {
     try {
@@ -1162,6 +1167,10 @@ export default function HomePage() {
     const unitLabel = formatCatalogUnitLabel(qty, detectedUnit);
     const reasonTag = `Motivo: ${moveReason}`;
     const hasDbBatches = batches.some((b) => b.product_id === moveProductId && b.quantity > 0);
+    const looseUnits =
+      moveType === 'AJUSTE' && detectedUnit === 'pallet'
+        ? Math.max(0, Number(moveLooseUnits) || 0)
+        : 0;
 
     if (moveType === 'ENTRADA') {
       const { error: rpcError } = await supabase.rpc('register_batch_entry', {
@@ -1196,7 +1205,7 @@ export default function HomePage() {
         return;
       }
     } else if (moveType === 'AJUSTE') {
-      const { error: rpcError } = await supabase.rpc('register_batch_adjustment', {
+      const { error: palletRpcError } = await supabase.rpc('register_batch_adjustment', {
         p_org_id: profile.organization_id,
         p_warehouse_id: warehouseId,
         p_product_id: moveProductId,
@@ -1204,13 +1213,35 @@ export default function HomePage() {
         p_new_quantity: qty,
         p_expiration_date: moveExpirationDate,
         p_manufactured_date: validFab,
-        p_note: `${reasonTag} · ${cleanNote}`,
+        p_note:
+          looseUnits > 0
+            ? `${reasonTag} · ${cleanNote} (=${qty} pallets + ${looseUnits} un.)`
+            : `${reasonTag} · ${cleanNote}`,
       });
 
-      if (rpcError) {
-        setError(rpcError.message);
+      if (palletRpcError) {
+        setError(palletRpcError.message);
         setMoving(false);
         return;
+      }
+
+      if (looseUnits > 0) {
+        const { error: looseRpcError } = await supabase.rpc('register_batch_adjustment', {
+          p_org_id: profile.organization_id,
+          p_warehouse_id: warehouseId,
+          p_product_id: moveProductId,
+          p_unit_type: 'unit',
+          p_new_quantity: looseUnits,
+          p_expiration_date: moveExpirationDate,
+          p_manufactured_date: validFab,
+          p_note: `${reasonTag} · ${cleanNote} (unidades sueltas)`,
+        });
+
+        if (looseRpcError) {
+          setError(looseRpcError.message);
+          setMoving(false);
+          return;
+        }
       }
     } else {
       const finalNote = `-${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
@@ -1251,12 +1282,15 @@ export default function HomePage() {
     ]);
     setMoveNote('');
     setMoveQty('1');
+    setMoveLooseUnits('0');
     setMoveManufacturedDate('');
     setSuccessMsg(
       moveType === 'SALIDA'
         ? `Sistema: ${moveReason} registrada (-${qty} ${unitLabel} · FEFO).`
         : moveType === 'AJUSTE'
-        ? `Sistema: ${moveReason} aplicada en lote (${qty} ${unitLabel} · Venc: ${expDMY}).`
+        ? looseUnits > 0
+          ? `Sistema: ${moveReason} aplicada (${qty} ${unitLabel} + ${looseUnits} ${formatCatalogUnitLabel(looseUnits, 'un.')} · Venc: ${expDMY}).`
+          : `Sistema: ${moveReason} aplicada en lote (${qty} ${unitLabel} · Venc: ${expDMY}).`
         : `Sistema: ${moveReason} registrada (+${qty} ${unitLabel} · Venc: ${expDMY}).`
     );
     setMoving(false);
@@ -1762,7 +1796,7 @@ export default function HomePage() {
 
           <form
             onSubmit={handleRegisterMovement}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-9 gap-3"
           >
             <select
               required
@@ -1773,6 +1807,7 @@ export default function HomePage() {
                 const found = products.find((p) => p.id === nextId);
                 if (found) {
                   setMoveUnit(getProductUnit(found));
+                  setMoveLooseUnits('0');
                   if (found.expiration_date) {
                     setMoveExpirationDate(found.expiration_date);
                   }
@@ -1804,6 +1839,7 @@ export default function HomePage() {
                 const nextType = e.target.value as 'ENTRADA' | 'SALIDA' | 'AJUSTE';
                 setMoveType(nextType);
                 setMoveReason(MOVEMENT_REASONS[nextType][0]);
+                if (nextType !== 'AJUSTE') setMoveLooseUnits('0');
               }}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             >
@@ -1843,12 +1879,28 @@ export default function HomePage() {
 
             <select
               value={moveUnit}
-              onChange={(e) => setMoveUnit(e.target.value as 'un.' | 'pallet')}
+              onChange={(e) => {
+                const nextUnit = e.target.value as 'un.' | 'pallet';
+                setMoveUnit(nextUnit);
+                if (nextUnit !== 'pallet') setMoveLooseUnits('0');
+              }}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             >
               <option value="un.">Unidades</option>
               <option value="pallet">Pallets</option>
             </select>
+
+            {moveType === 'AJUSTE' && moveUnit === 'pallet' && (
+              <input
+                type="number"
+                min="0"
+                placeholder="Un. sueltas"
+                title="Unidades sueltas adicionales en el mismo lote"
+                value={moveLooseUnits}
+                onChange={(e) => setMoveLooseUnits(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              />
+            )}
 
             <input
               type="date"
@@ -1863,7 +1915,9 @@ export default function HomePage() {
             <button
               type="submit"
               disabled={moving || !moveProductId}
-              className="bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg transition cursor-pointer"
+              className={`bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg transition cursor-pointer ${
+                moveType === 'AJUSTE' && moveUnit === 'pallet' ? '' : 'lg:col-span-2'
+              }`}
             >
               {moving ? 'Aplicando...' : 'Aplicar'}
             </button>
@@ -1874,7 +1928,7 @@ export default function HomePage() {
               placeholder={`Detalle obligatorio para ${moveReason} (ej: Boleta #102)`}
               value={moveNote}
               onChange={(e) => setMoveNote(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-8 focus:outline-none focus:border-emerald-500"
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-9 focus:outline-none focus:border-emerald-500"
             />
           </form>
 
@@ -1886,6 +1940,9 @@ export default function HomePage() {
                     Ajuste en lote:{' '}
                     <span className="text-sky-400 font-semibold">
                       {parsedMoveQty} {formatCatalogUnitLabel(parsedMoveQty, moveUnit)}
+                      {parsedLooseUnits > 0
+                        ? ` + ${parsedLooseUnits} ${formatCatalogUnitLabel(parsedLooseUnits, 'un.')}`
+                        : ''}
                     </span>{' '}
                     <span className="text-slate-300">
                       (base total {selectedMoveProduct.stock}, ref. diff{' '}
@@ -2438,6 +2495,7 @@ export default function HomePage() {
                             setMoveReason(MOVEMENT_REASONS.AJUSTE[0]);
                             setMoveUnit(unitLabel);
                             setMoveQty(String(b.quantity));
+                            setMoveLooseUnits('0');
                             setMoveExpirationDate(b.expiration_date);
                             setMoveManufacturedDate(b.manufactured_date || '');
                             setSelectedBatchProduct(null);
