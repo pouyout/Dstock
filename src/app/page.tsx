@@ -234,7 +234,12 @@ function formatCatalogUnitLabel(qty: number, unit: 'un.' | 'pallet') {
   return qty === 1 ? 'unidad' : 'unidades';
 }
 
-function formatSplitStockLabel(palletQty: number, unitQty: number, fallbackStock: number, fallbackUnit: 'un.' | 'pallet') {
+function formatSplitStockLabel(
+  palletQty: number,
+  unitQty: number,
+  fallbackStock: number,
+  fallbackUnit: 'un.' | 'pallet'
+) {
   const parts: string[] = [];
   if (palletQty > 0) {
     parts.push(`${palletQty} ${formatCatalogUnitLabel(palletQty, 'pallet')}`);
@@ -1159,7 +1164,11 @@ export default function HomePage() {
 
   const filteredProducts = products.filter((p) => {
     const status = getProductStatus(p).label;
-    if (statusFilter !== 'ALL' && status !== statusFilter) return false;
+    if (statusFilter === 'DISPONIBLE') {
+      if (p.is_deleted || p.stock <= 0) return false;
+    } else if (statusFilter !== 'ALL' && status !== statusFilter) {
+      return false;
+    }
 
     const q = searchTerm.trim().toLowerCase();
     if (!q) return true;
@@ -1282,8 +1291,10 @@ export default function HomePage() {
                 ${Math.round(inventoryTotals.value).toLocaleString('es-CL')}
               </span>
               <span className="text-xs text-slate-400 pl-2 border-l border-slate-700">
-                {inventoryTotals.pallets} {formatCatalogUnitLabel(inventoryTotals.pallets, 'pallet')} ·{' '}
-                {inventoryTotals.units} {formatCatalogUnitLabel(inventoryTotals.units, 'un.')}
+                {inventoryTotals.pallets}{' '}
+                {formatCatalogUnitLabel(inventoryTotals.pallets, 'pallet')} ·{' '}
+                {inventoryTotals.units}{' '}
+                {formatCatalogUnitLabel(inventoryTotals.units, 'un.')}
               </span>
             </div>
 
@@ -1573,7 +1584,8 @@ export default function HomePage() {
                 const unit = getProductUnit(p);
                 return (
                   <option key={p.id} value={p.id}>
-                    {p.sku} — {p.name} ({formatSplitStockLabel(val.palletQty, val.unitQty, p.stock, unit)})
+                    {p.sku} — {p.name} (
+                    {formatSplitStockLabel(val.palletQty, val.unitQty, p.stock, unit)})
                   </option>
                 );
               })}
