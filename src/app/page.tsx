@@ -214,6 +214,13 @@ function extractUnitFromNote(note: string | null): 'pallet' | 'un.' {
   return /pallet/i.test(note) ? 'pallet' : 'un.';
 }
 
+function extractMixedAdjustFromNote(note: string | null): { pallets: number; units: number } | null {
+  if (!note) return null;
+  const match = note.match(/=(\d+)\s*pallets?\s*\+\s*(\d+)\s*un/i);
+  if (!match) return null;
+  return { pallets: Number(match[1]) || 0, units: Number(match[2]) || 0 };
+}
+
 function extractReasonFromNote(note: string | null): string | null {
   if (!note) return null;
   const match = note.match(/Motivo:\s*([^·]+)/i);
@@ -314,6 +321,7 @@ export default function HomePage() {
   const [moveType, setMoveType] = useState<'ENTRADA' | 'SALIDA' | 'AJUSTE'>('ENTRADA');
   const [moveReason, setMoveReason] = useState<string>(MOVEMENT_REASONS.ENTRADA[0]);
   const [moveQty, setMoveQty] = useState('1');
+  const [moveLooseQty, setMoveLooseQty] = useState('0');
   const [moveUnit, setMoveUnit] = useState<'un.' | 'pallet'>('un.');
   const [moveManufacturedDate, setMoveManufacturedDate] = useState('');
   const [moveExpirationDate, setMoveExpirationDate] = useState('');
@@ -332,6 +340,7 @@ export default function HomePage() {
 
   const selectedMoveProduct = products.find((p) => p.id === moveProductId) || null;
   const parsedMoveQty = Number(moveQty) || 0;
+  const parsedLooseQty = Math.max(0, Number(moveLooseQty) || 0);
 
   useEffect(() => {
     try {
@@ -396,6 +405,8 @@ export default function HomePage() {
   function getBatchSummaryByProduct(product: Product): {
     items: BatchItem[];
     untrackedQty: number;
+    overridePalletQty?: number;
+    overrideUnitQty?: number;
   } {
     const skuKey = String(product.sku || '').toUpperCase();
     const sameSkuIds = new Set(
@@ -405,6 +416,7 @@ export default function HomePage() {
     );
 
     const byDate = new Map<string, { qty: number; unit: 'un.' | 'pallet' }>();
+    let latestMixedAdjust: { pallets: number; units: number } | null = null;
 
     const chronoMovements = movements
       .filter((m) => sameSkuIds.has(m.product_id))
@@ -412,6 +424,11 @@ export default function HomePage() {
       .reverse();
 
     chronoMovements.forEach((m) => {
+      const mixed = m.type === 'AJUSTE' ? extractMixedAdjustFromNote(m.note) : null;
+      if (mixed) {
+        latestMixedAdjust = mixed;
+      }
+
       const batchDate = extractExpirationFromNote(m.note);
       if (!batchDate) return;
 
@@ -453,7 +470,12 @@ export default function HomePage() {
       rawUnit: data.unit,
     }));
 
-    return { items, untrackedQty };
+    return {
+      items,
+      untrackedQty,
+      overridePalletQty: latestMixedAdjust ? (latestMixedAdjust as { pallets: number; units: number }).pallets : undefined,
+      overrideUnitQty: latestMixedAdjust ? (latestMixedAdjust as { pallets: number; units: number }).units : undefined,
+    };
   }
 
   function getProductValuation(product: Product): {
@@ -496,6 +518,11 @@ export default function HomePage() {
       unitQty = product.stock;
       const expInfo = getExpirationInfo(product.expiration_date);
       if (expInfo.isUrgent) riskUnits = product.stock;
+    }
+
+    if (batch.overridePalletQty !== undefined && batch.overrideUnitQty !== undefined) {
+      palletQty = batch.overridePalletQty;
+      unitQty = batch.overrideUnitQty;
     }
 
     const totalValue = palletQty * effectivePalletPrice + unitQty * unitPrice;
@@ -1004,7 +1031,11 @@ export default function HomePage() {
     } else if (currentProd) {
       const diff = qty - currentProd.stock;
       const sign = diff > 0 ? `+${diff}` : diff < 0 ? `${diff}` : '=';
-      finalNote = `=${qty} ${unitLabel} (${currentProd.stock} → ${qty}, ${sign}${
+      const mixedPart =
+        parsedLooseQty > 0
+          ? `=${qty} pallets + ${parsedLooseQty} unidades`
+          : `=${qty} ${unitLabel}`;
+      finalNote = `${mixedPart} (${currentProd.stock} → ${qty}, ${sign}${
         sign === '=' ? '' : ` ${unitLabel}`
       }) · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
     } else {
@@ -1046,12 +1077,13 @@ export default function HomePage() {
     ]);
     setMoveNote('');
     setMoveQty('1');
+    setMoveLooseQty('0');
     setMoveManufacturedDate('');
     setSuccessMsg(
       moveType === 'SALIDA'
         ? `Sistema: ${moveReason} registrada (-${qty} ${unitLabel} · Venc: ${expDMY}).`
         : moveType === 'AJUSTE'
-        ? `Sistema: ${moveReason} aplicada (=${qty} ${unitLabel} · Venc: ${expDMY}).`
+        ? `Sistema: ${moveReason} aplicada · Venc: ${expDMY}.`
         : `Sistema: ${moveReason} registrada (+${qty} ${unitLabel} · Venc: ${expDMY}).`
     );
     setMoving(false);
@@ -1538,7 +1570,7 @@ export default function HomePage() {
 
           <form
             onSubmit={handleRegisterMovement}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-9 gap-3"
           >
             <select
               required
@@ -1580,6 +1612,7 @@ export default function HomePage() {
                 const nextType = e.target.value as 'ENTRADA' | 'SALIDA' | 'AJUSTE';
                 setMoveType(nextType);
                 setMoveReason(MOVEMENT_REASONS[nextType][0]);
+                if (nextType !== 'AJUSTE') setMoveLooseQty('0');
               }}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             >
@@ -1607,7 +1640,7 @@ export default function HomePage() {
               required
               placeholder={
                 moveType === 'AJUSTE'
-                  ? 'Nuevo stock exacto'
+                  ? 'Pallets o stock'
                   : moveType === 'ENTRADA'
                   ? 'Cantidad a sumar'
                   : 'Cantidad a restar'
@@ -1616,6 +1649,18 @@ export default function HomePage() {
               onChange={(e) => setMoveQty(e.target.value)}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             />
+
+            {moveType === 'AJUSTE' && (
+              <input
+                type="number"
+                min="0"
+                placeholder="Un. sueltas"
+                title="Unidades sueltas opcionales para ajuste mixto"
+                value={moveLooseQty}
+                onChange={(e) => setMoveLooseQty(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              />
+            )}
 
             <select
               value={moveUnit}
@@ -1650,7 +1695,7 @@ export default function HomePage() {
               placeholder={`Detalle obligatorio para ${moveReason} (ej: Boleta #102)`}
               value={moveNote}
               onChange={(e) => setMoveNote(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-8 focus:outline-none focus:border-emerald-500"
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-9 focus:outline-none focus:border-emerald-500"
             />
           </form>
 
@@ -1668,6 +1713,11 @@ export default function HomePage() {
                       {diffPreview >= 0 ? `+${diffPreview}` : diffPreview}{' '}
                       {formatCatalogUnitLabel(Math.abs(diffPreview), moveUnit)})
                     </span>
+                    {parsedLooseQty > 0 && (
+                      <span className="text-emerald-400 ml-2">
+                        · Desglose: {parsedMoveQty} pallets + {parsedLooseQty} unidades
+                      </span>
+                    )}
                   </>
                 ) : moveType === 'ENTRADA' ? (
                   <>
