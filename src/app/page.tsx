@@ -13,7 +13,6 @@ import Barcode from 'react-barcode';
 import QrScanner from '@/components/QrScanner';
 import {
   Package,
-  QrCode,
   LogOut,
   Plus,
   Trash2,
@@ -1501,8 +1500,13 @@ export default function HomePage() {
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
         <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-5">
           <div className="space-y-1 text-center">
-            <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-emerald-500/15 text-emerald-400 mb-2">
-              <KeyRound className="w-6 h-6" />
+            <img
+              src="/brand/dstock-logo.png"
+              alt="DStock"
+              className="h-12 w-auto mx-auto object-contain mb-2"
+            />
+            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 mb-1">
+              <KeyRound className="w-5 h-5" />
             </div>
             <h1 className="text-xl font-bold">Vincular a una empresa</h1>
             <p className="text-sm text-slate-400">
@@ -1554,11 +1558,14 @@ export default function HomePage() {
       <div className="max-w-6xl mx-auto space-y-6">
         <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-5">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-              <QrCode className="w-7 h-7 text-emerald-400" />
-              DStock
-            </h1>
-            <div className="text-sm text-slate-400 flex flex-wrap items-center gap-2 mt-1">
+            <div className="flex items-center gap-3">
+              <img
+                src="/brand/dstock-logo.png"
+                alt="DStock"
+                className="h-10 w-auto object-contain shrink-0"
+              />
+            </div>
+            <div className="text-sm text-slate-400 flex flex-wrap items-center gap-2 mt-2">
               <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
               <span className="font-medium text-slate-200">
                 {profile.org_name || 'Mi Empresa'}
