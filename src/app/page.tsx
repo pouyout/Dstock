@@ -27,6 +27,7 @@ import {
   Copy,
   Check,
   DollarSign,
+  AlertTriangle,
 } from 'lucide-react';
 
 interface Product {
@@ -124,9 +125,9 @@ function formatDateDMY(value: string | null | undefined) {
   return clean;
 }
 
-function getExpirationStyle(dateStr: string | null | undefined) {
+function getExpirationInfo(dateStr: string | null | undefined) {
   if (!dateStr) {
-    return { className: 'text-slate-400', badge: '', isUrgent: false };
+    return { className: 'text-slate-400', badge: '', isUrgent: false, diffDays: null as number | null };
   }
 
   let year = 0;
@@ -145,7 +146,7 @@ function getExpirationStyle(dateStr: string | null | undefined) {
     month = Number(dmyMatch[2]) - 1;
     year = Number(dmyMatch[3]);
   } else {
-    return { className: 'text-amber-300/90', badge: '', isUrgent: false };
+    return { className: 'text-amber-300/90', badge: '', isUrgent: false, diffDays: null as number | null };
   }
 
   const expDate = new Date(year, month, day);
@@ -155,12 +156,12 @@ function getExpirationStyle(dateStr: string | null | undefined) {
   const diffDays = Math.round((expDate.getTime() - today.getTime()) / 86400000);
 
   if (diffDays < 0) {
-    return { className: 'text-red-400 font-semibold', badge: ' · Vencido', isUrgent: true };
+    return { className: 'text-red-400 font-semibold', badge: ' · Vencido', isUrgent: true, diffDays };
   }
   if (diffDays <= 30) {
-    return { className: 'text-red-400 font-semibold', badge: ` · ${diffDays}d`, isUrgent: true };
+    return { className: 'text-red-400 font-semibold', badge: ` · ${diffDays}d`, isUrgent: true, diffDays };
   }
-  return { className: 'text-amber-300/90', badge: '', isUrgent: false };
+  return { className: 'text-amber-300/90', badge: '', isUrgent: false, diffDays };
 }
 
 function getMovementSign(type: 'ENTRADA' | 'SALIDA' | 'AJUSTE', note: string | null): string {
@@ -458,6 +459,7 @@ export default function HomePage() {
     palletQty: number;
     unitQty: number;
     totalValue: number;
+    riskValue: number;
   } {
     const unitsPerPallet = Math.max(1, Number(product.units_per_pallet) || 1);
     const unitPrice = Math.max(0, Number(product.sale_price) || 0);
@@ -468,17 +470,30 @@ export default function HomePage() {
     const batch = getBatchSummaryByProduct(product);
     let palletQty = 0;
     let unitQty = 0;
+    let riskValue = 0;
 
     if (batch.items.length > 0) {
       batch.items.forEach((item) => {
         if (item.rawUnit === 'pallet') palletQty += item.qty;
         else unitQty += item.qty;
+
+        const expInfo = getExpirationInfo(item.dateKey);
+        if (expInfo.isUrgent) {
+          riskValue +=
+            item.rawUnit === 'pallet'
+              ? item.qty * effectivePalletPrice
+              : item.qty * unitPrice;
+        }
       });
       unitQty += batch.untrackedQty;
     } else if (getProductUnit(product) === 'pallet') {
       palletQty = product.stock;
+      const expInfo = getExpirationInfo(product.expiration_date);
+      if (expInfo.isUrgent) riskValue = product.stock * effectivePalletPrice;
     } else {
       unitQty = product.stock;
+      const expInfo = getExpirationInfo(product.expiration_date);
+      if (expInfo.isUrgent) riskValue = product.stock * unitPrice;
     }
 
     const totalValue = palletQty * effectivePalletPrice + unitQty * unitPrice;
@@ -488,6 +503,7 @@ export default function HomePage() {
       palletQty,
       unitQty,
       totalValue,
+      riskValue,
     };
   }
 
@@ -1110,11 +1126,12 @@ export default function HomePage() {
     (acc, p) => {
       const val = getProductValuation(p);
       acc.value += val.totalValue;
-      acc.pallets += val.palletQty;
-      acc.units += val.unitQty;
+      acc.riskValue += val.riskValue;
+      if (getProductUnit(p) === 'pallet') acc.pallets += p.stock;
+      else acc.units += p.stock;
       return acc;
     },
-    { value: 0, pallets: 0, units: 0 }
+    { value: 0, riskValue: 0, pallets: 0, units: 0 }
   );
 
   const filteredProducts = products.filter((p) => {
@@ -1246,6 +1263,16 @@ export default function HomePage() {
                 {inventoryTotals.units} {formatCatalogUnitLabel(inventoryTotals.units, 'un.')}
               </span>
             </div>
+
+            {inventoryTotals.riskValue > 0 && (
+              <div className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300">
+                <AlertTriangle className="w-4 h-4 text-red-400" />
+                <span>En riesgo (≤30d):</span>
+                <span className="font-bold">
+                  ${Math.round(inventoryTotals.riskValue).toLocaleString('es-CL')}
+                </span>
+              </div>
+            )}
 
             {isAdmin && (
               <button
@@ -1653,9 +1680,9 @@ export default function HomePage() {
                 )}
                 <span className="text-slate-300 ml-2">· {moveReason}</span>
                 {moveExpirationDate && (
-                  <span className={`ml-2 ${getExpirationStyle(moveExpirationDate).className}`}>
+                  <span className={`ml-2 ${getExpirationInfo(moveExpirationDate).className}`}>
                     · Venc. lote: {formatDateDMY(moveExpirationDate)}
-                    {getExpirationStyle(moveExpirationDate).badge}
+                    {getExpirationInfo(moveExpirationDate).badge}
                   </span>
                 )}
               </p>
@@ -1734,11 +1761,11 @@ export default function HomePage() {
                     {selectedQr.expiration_date && (
                       <span
                         className={
-                          getExpirationStyle(selectedQr.expiration_date).className
+                          getExpirationInfo(selectedQr.expiration_date).className
                         }
                       >
                         Venc.: {formatDateDMY(selectedQr.expiration_date)}
-                        {getExpirationStyle(selectedQr.expiration_date).badge}
+                        {getExpirationInfo(selectedQr.expiration_date).badge}
                       </span>
                     )}
                   </p>
@@ -1825,7 +1852,7 @@ export default function HomePage() {
                   {filteredProducts.map((p) => {
                     const status = getProductStatus(p);
                     const batch = getBatchSummaryByProduct(p);
-                    const baseExpStyle = getExpirationStyle(p.expiration_date);
+                    const baseExpStyle = getExpirationInfo(p.expiration_date);
                     const prodUnit = getProductUnit(p);
                     const prodMinUnit = getProductMinUnit(p);
                     const stockUnitLabel = formatCatalogUnitLabel(p.stock, prodUnit);
@@ -1878,7 +1905,7 @@ export default function HomePage() {
                             {batch.items.length > 0 && (
                               <div className="text-[11px] flex flex-wrap gap-x-2 gap-y-0.5">
                                 {batch.items.map((item) => {
-                                  const itemStyle = getExpirationStyle(item.dateKey);
+                                  const itemStyle = getExpirationInfo(item.dateKey);
                                   return (
                                     <span
                                       key={item.dateKey}
@@ -1897,8 +1924,7 @@ export default function HomePage() {
                             )}
                             {batch.untrackedQty > 0 && (
                               <div className="text-[11px] text-slate-500">
-                                Sin lote en historial: {batch.untrackedQty}{' '}
-                                {formatCatalogUnitLabel(batch.untrackedQty, prodUnit)}
+                                Sin lote en historial: {batch.untrackedQty} un.
                               </div>
                             )}
                           </div>
@@ -2013,7 +2039,7 @@ export default function HomePage() {
                         : 'bg-sky-500/15 text-sky-400';
 
                     const movExpDate = extractExpirationFromNote(m.note);
-                    const movExpStyle = getExpirationStyle(movExpDate);
+                    const movExpStyle = getExpirationInfo(movExpDate);
                     const movUnit = formatCatalogUnitLabel(
                       m.quantity,
                       extractUnitFromNote(m.note)
