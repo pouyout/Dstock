@@ -68,6 +68,8 @@ const MOVEMENT_REASONS: Record<'ENTRADA' | 'SALIDA' | 'AJUSTE', string[]> = {
   AJUSTE: ['Conteo físico', 'Corrección de lote', 'Auditoría', 'Otro'],
 };
 
+const MIN_STOCK_UNITS_STORAGE_KEY = 'dstock_min_stock_units_v1';
+
 function formatRoleLabel(role: string | null | undefined) {
   const normalized = String(role || '').toLowerCase().trim();
   if (normalized === 'admin' || normalized === 'owner' || normalized === 'administrador') {
@@ -221,6 +223,7 @@ export default function HomePage() {
   const [warehouseId, setWarehouseId] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
+  const [minStockUnits, setMinStockUnits] = useState<Record<string, 'un.' | 'pallet'>>({});
   const [selectedQr, setSelectedQr] = useState<Product | null>(null);
   const [showScanner, setShowScanner] = useState(false);
   const [scannerMode, setScannerMode] = useState<'movement' | 'create'>('movement');
@@ -247,6 +250,7 @@ export default function HomePage() {
   const [name, setName] = useState('');
   const [salePrice, setSalePrice] = useState('');
   const [minStock, setMinStock] = useState('5');
+  const [minStockUnit, setMinStockUnit] = useState<'un.' | 'pallet'>('un.');
   const [initialStock, setInitialStock] = useState('0');
   const [createUnit, setCreateUnit] = useState<'un.' | 'pallet'>('un.');
   const [manufacturedDate, setManufacturedDate] = useState('');
@@ -258,6 +262,7 @@ export default function HomePage() {
   const [editName, setEditName] = useState('');
   const [editPrice, setEditPrice] = useState('');
   const [editMinStock, setEditMinStock] = useState('5');
+  const [editMinStockUnit, setEditMinStockUnit] = useState<'un.' | 'pallet'>('un.');
   const [editManufacturedDate, setEditManufacturedDate] = useState('');
   const [editExpirationDate, setEditExpirationDate] = useState('');
   const [updating, setUpdating] = useState(false);
@@ -285,6 +290,34 @@ export default function HomePage() {
   const selectedMoveProduct = products.find((p) => p.id === moveProductId) || null;
   const parsedMoveQty = Number(moveQty) || 0;
 
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(MIN_STOCK_UNITS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, 'un.' | 'pallet'>;
+        if (parsed && typeof parsed === 'object') {
+          setMinStockUnits(parsed);
+        }
+      }
+    } catch {
+      setMinStockUnits({});
+    }
+  }, []);
+
+  function saveMinStockUnitForSku(productSku: string, unit: 'un.' | 'pallet') {
+    const key = String(productSku || '').trim().toUpperCase();
+    if (!key) return;
+    setMinStockUnits((prev) => {
+      const next: Record<string, 'un.' | 'pallet'> = { ...prev, [key]: unit };
+      try {
+        window.localStorage.setItem(MIN_STOCK_UNITS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        return next;
+      }
+      return next;
+    });
+  }
+
   function getProjectedStock(
     product: Product | null,
     type: 'ENTRADA' | 'SALIDA' | 'AJUSTE',
@@ -307,6 +340,14 @@ export default function HomePage() {
       (m) => sameSkuIds.has(m.product_id) && /pallet/i.test(m.note || '')
     );
     return hasPalletMovement ? 'pallet' : 'un.';
+  }
+
+  function getProductMinUnit(product: Product): 'un.' | 'pallet' {
+    const skuKey = String(product.sku || '').trim().toUpperCase();
+    if (minStockUnits[skuKey]) {
+      return minStockUnits[skuKey];
+    }
+    return getProductUnit(product);
   }
 
   function getBatchSummaryByProduct(product: Product): {
@@ -686,6 +727,7 @@ export default function HomePage() {
     }
 
     setSaving(true);
+    const cleanSku = sku.trim().toUpperCase();
     const parsedInitialStock = Math.max(0, Number(initialStock) || 0);
     const expDMY = formatDateDMY(expirationDate);
     const validFab = isValidManufacturedDate(manufacturedDate) ? manufacturedDate : null;
@@ -695,7 +737,7 @@ export default function HomePage() {
       .from('products')
       .insert({
         organization_id: profile.organization_id,
-        sku: sku.trim().toUpperCase(),
+        sku: cleanSku,
         name: name.trim(),
         sale_price: Number(salePrice) || 0,
         min_stock: Number(minStock) || 5,
@@ -715,6 +757,8 @@ export default function HomePage() {
     }
 
     if (data) {
+      saveMinStockUnitForSku(cleanSku, minStockUnit);
+
       if (parsedInitialStock > 0 && warehouseId) {
         const fabPart = validFab ? ` · Fab: ${formatDateDMY(validFab)}` : '';
         const { error: moveError } = await supabase.from('movements').insert({
@@ -743,6 +787,7 @@ export default function HomePage() {
       setName('');
       setSalePrice('');
       setMinStock('5');
+      setMinStockUnit('un.');
       setInitialStock('0');
       setCreateUnit('un.');
       setManufacturedDate('');
@@ -764,6 +809,7 @@ export default function HomePage() {
     setEditName(product.name);
     setEditPrice(String(product.sale_price));
     setEditMinStock(String(product.min_stock));
+    setEditMinStockUnit(getProductMinUnit(product));
     setEditManufacturedDate(
       isValidManufacturedDate(product.manufactured_date)
         ? product.manufactured_date || ''
@@ -786,6 +832,7 @@ export default function HomePage() {
     }
 
     setUpdating(true);
+    const cleanSku = editSku.trim().toUpperCase();
     const validFab = isValidManufacturedDate(editManufacturedDate)
       ? editManufacturedDate
       : null;
@@ -793,7 +840,7 @@ export default function HomePage() {
     const { data, error: updateError } = await supabase
       .from('products')
       .update({
-        sku: editSku.trim().toUpperCase(),
+        sku: cleanSku,
         name: editName.trim(),
         sale_price: Number(editPrice) || 0,
         min_stock: Number(editMinStock) || 0,
@@ -809,6 +856,7 @@ export default function HomePage() {
     if (updateError) {
       setError(updateError.message);
     } else if (data) {
+      saveMinStockUnitForSku(cleanSku, editMinStockUnit);
       await fetchProductsWithStock(warehouseId);
       setEditingProduct(null);
       setSuccessMsg(`Sistema: Producto ${data.sku} actualizado correctamente.`);
@@ -1153,7 +1201,7 @@ export default function HomePage() {
             </div>
 
             <form onSubmit={handleCreateProduct} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-9 gap-3">
                 <input
                   ref={skuInputRef}
                   type="text"
@@ -1234,6 +1282,15 @@ export default function HomePage() {
                   onChange={(e) => setMinStock(e.target.value)}
                   className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                 />
+                <select
+                  value={minStockUnit}
+                  onChange={(e) => setMinStockUnit(e.target.value as 'un.' | 'pallet')}
+                  title="Unidad de medida del stock mínimo"
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="un.">Mín. Unidades</option>
+                  <option value="pallet">Mín. Pallets</option>
+                </select>
                 <button
                   type="submit"
                   disabled={saving}
@@ -1520,7 +1577,8 @@ export default function HomePage() {
                   {(() => {
                     const currentProd = products.find((p) => p.id === selectedQr.id) || selectedQr;
                     const unit = getProductUnit(currentProd);
-                    return `${currentProd.stock} ${formatCatalogUnitLabel(currentProd.stock, unit)} | Stock mínimo: ${currentProd.min_stock} ${formatCatalogUnitLabel(currentProd.min_stock, unit)}`;
+                    const minUnit = getProductMinUnit(currentProd);
+                    return `${currentProd.stock} ${formatCatalogUnitLabel(currentProd.stock, unit)} | Stock mínimo: ${currentProd.min_stock} ${formatCatalogUnitLabel(currentProd.min_stock, minUnit)}`;
                   })()}
                 </p>
                 {(isValidManufacturedDate(selectedQr.manufactured_date) ||
@@ -1627,8 +1685,9 @@ export default function HomePage() {
                     const batch = getBatchSummaryByProduct(p);
                     const baseExpStyle = getExpirationStyle(p.expiration_date);
                     const prodUnit = getProductUnit(p);
+                    const prodMinUnit = getProductMinUnit(p);
                     const stockUnitLabel = formatCatalogUnitLabel(p.stock, prodUnit);
-                    const minUnitLabel = formatCatalogUnitLabel(p.min_stock, prodUnit);
+                    const minUnitLabel = formatCatalogUnitLabel(p.min_stock, prodMinUnit);
 
                     return (
                       <tr
@@ -2022,7 +2081,7 @@ export default function HomePage() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
                     Precio venta ($)
@@ -2049,6 +2108,22 @@ export default function HomePage() {
                     onChange={(e) => setEditMinStock(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Unidad mín.
+                  </label>
+                  <select
+                    value={editMinStockUnit}
+                    onChange={(e) =>
+                      setEditMinStockUnit(e.target.value as 'un.' | 'pallet')
+                    }
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="un.">Unidades</option>
+                    <option value="pallet">Pallets</option>
+                  </select>
                 </div>
               </div>
 
