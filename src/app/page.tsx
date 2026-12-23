@@ -67,6 +67,15 @@ interface BatchItem {
   rawUnit: 'un.' | 'pallet';
 }
 
+interface InventoryBatchRow {
+  id: string;
+  product_id: string;
+  unit_type: 'pallet' | 'unit';
+  quantity: number;
+  manufactured_date: string | null;
+  expiration_date: string;
+}
+
 const MOVEMENT_REASONS: Record<'ENTRADA' | 'SALIDA' | 'AJUSTE', string[]> = {
   ENTRADA: ['Compra / Reposición', 'Devolución de cliente', 'Ingreso de lote', 'Otro'],
   SALIDA: ['Venta', 'Merma / Vencimiento', 'Devolución a proveedor', 'Consumo interno', 'Otro'],
@@ -268,6 +277,7 @@ export default function HomePage() {
   const [warehouseId, setWarehouseId] = useState('');
   const [products, setProducts] = useState<Product[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
+  const [batches, setBatches] = useState<InventoryBatchRow[]>([]);
   const [minStockUnits, setMinStockUnits] = useState<Record<string, 'un.' | 'pallet'>>({});
   const [selectedQr, setSelectedQr] = useState<Product | null>(null);
   const [showScanner, setShowScanner] = useState(false);
@@ -388,6 +398,11 @@ export default function HomePage() {
         .filter((p) => !p.is_deleted && String(p.sku || '').toUpperCase() === skuKey)
         .map((p) => p.id)
     );
+    const hasPalletBatch = batches.some(
+      (b) => sameSkuIds.has(b.product_id) && b.unit_type === 'pallet' && b.quantity > 0
+    );
+    if (hasPalletBatch) return 'pallet';
+
     const hasPalletMovement = movements.some(
       (m) => sameSkuIds.has(m.product_id) && /pallet/i.test(m.note || '')
     );
@@ -414,6 +429,20 @@ export default function HomePage() {
         .filter((p) => !p.is_deleted && String(p.sku || '').toUpperCase() === skuKey)
         .map((p) => p.id)
     );
+
+    const dbBatches = batches.filter((b) => sameSkuIds.has(b.product_id) && b.quantity > 0);
+    if (dbBatches.length > 0) {
+      const items: BatchItem[] = dbBatches.map((b) => {
+        const rawUnit: 'un.' | 'pallet' = b.unit_type === 'pallet' ? 'pallet' : 'un.';
+        return {
+          dateKey: b.expiration_date,
+          qty: b.quantity,
+          unit: formatUnitLabel(b.quantity, rawUnit),
+          rawUnit,
+        };
+      });
+      return { items, untrackedQty: 0 };
+    }
 
     const byDate = new Map<string, { qty: number; unit: 'un.' | 'pallet' }>();
     let latestMixedAdjust: { pallets: number; units: number } | null = null;
@@ -473,8 +502,12 @@ export default function HomePage() {
     return {
       items,
       untrackedQty,
-      overridePalletQty: latestMixedAdjust ? (latestMixedAdjust as { pallets: number; units: number }).pallets : undefined,
-      overrideUnitQty: latestMixedAdjust ? (latestMixedAdjust as { pallets: number; units: number }).units : undefined,
+      overridePalletQty: latestMixedAdjust
+        ? (latestMixedAdjust as { pallets: number; units: number }).pallets
+        : undefined,
+      overrideUnitQty: latestMixedAdjust
+        ? (latestMixedAdjust as { pallets: number; units: number }).units
+        : undefined,
     };
   }
 
@@ -599,6 +632,19 @@ export default function HomePage() {
     }
   }
 
+  async function fetchBatches(whId: string) {
+    const { data, error: batchError } = await supabase
+      .from('inventory_batches')
+      .select('id, product_id, unit_type, quantity, manufactured_date, expiration_date')
+      .eq('warehouse_id', whId)
+      .gt('quantity', 0)
+      .order('expiration_date', { ascending: true });
+
+    if (!batchError && data) {
+      setBatches(data as InventoryBatchRow[]);
+    }
+  }
+
   useEffect(() => {
     let active = true;
 
@@ -663,6 +709,7 @@ export default function HomePage() {
             await Promise.all([
               fetchProductsWithStock(whData.id),
               fetchMovements(whData.id),
+              fetchBatches(whData.id),
             ]);
           } else {
             setError('No se encontró una bodega para tu empresa.');
@@ -876,19 +923,19 @@ export default function HomePage() {
       saveMinStockUnitForSku(cleanSku, minStockUnit);
 
       if (parsedInitialStock > 0 && warehouseId) {
-        const fabPart = validFab ? ` · Fab: ${formatDateDMY(validFab)}` : '';
-        const { error: moveError } = await supabase.from('movements').insert({
-          organization_id: profile.organization_id,
-          product_id: data.id,
-          warehouse_id: warehouseId,
-          user_id: userId,
-          type: 'ENTRADA',
-          quantity: parsedInitialStock,
-          note: `+${parsedInitialStock} ${initUnitLabel} · Motivo: Ingreso de lote · Stock inicial · Venc: ${expDMY}${fabPart}`,
+        const { error: rpcError } = await supabase.rpc('register_batch_entry', {
+          p_org_id: profile.organization_id,
+          p_warehouse_id: warehouseId,
+          p_product_id: data.id,
+          p_unit_type: createUnit === 'pallet' ? 'pallet' : 'unit',
+          p_quantity: parsedInitialStock,
+          p_expiration_date: expirationDate,
+          p_manufactured_date: validFab,
+          p_note: 'Motivo: Ingreso de lote · Stock inicial',
         });
 
-        if (moveError) {
-          setError(`Producto creado, pero falló el stock inicial: ${moveError.message}`);
+        if (rpcError) {
+          setError(`Producto creado, pero falló el stock inicial: ${rpcError.message}`);
           setSaving(false);
           return;
         }
@@ -897,6 +944,7 @@ export default function HomePage() {
       await Promise.all([
         fetchProductsWithStock(warehouseId),
         fetchMovements(warehouseId),
+        fetchBatches(warehouseId),
       ]);
 
       setSku('');
@@ -1021,41 +1069,74 @@ export default function HomePage() {
       moveUnit === 'pallet' || /pallet/i.test(cleanNote) ? 'pallet' : 'un.';
     const unitLabel = formatCatalogUnitLabel(qty, detectedUnit);
     const reasonTag = `Motivo: ${moveReason}`;
-
-    let finalNote = '';
+    const hasDbBatches = batches.some((b) => b.product_id === moveProductId && b.quantity > 0);
 
     if (moveType === 'ENTRADA') {
-      finalNote = `+${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
-    } else if (moveType === 'SALIDA') {
-      finalNote = `-${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
-    } else if (currentProd) {
-      const diff = qty - currentProd.stock;
-      const sign = diff > 0 ? `+${diff}` : diff < 0 ? `${diff}` : '=';
-      const mixedPart =
-        parsedLooseQty > 0
-          ? `=${qty} pallets + ${parsedLooseQty} unidades`
-          : `=${qty} ${unitLabel}`;
-      finalNote = `${mixedPart} (${currentProd.stock} → ${qty}, ${sign}${
-        sign === '=' ? '' : ` ${unitLabel}`
-      }) · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      const { error: rpcError } = await supabase.rpc('register_batch_entry', {
+        p_org_id: profile.organization_id,
+        p_warehouse_id: warehouseId,
+        p_product_id: moveProductId,
+        p_unit_type: detectedUnit === 'pallet' ? 'pallet' : 'unit',
+        p_quantity: qty,
+        p_expiration_date: moveExpirationDate,
+        p_manufactured_date: validFab,
+        p_note: `${reasonTag} · ${cleanNote}`,
+      });
+
+      if (rpcError) {
+        setError(rpcError.message);
+        setMoving(false);
+        return;
+      }
+    } else if (moveType === 'SALIDA' && hasDbBatches) {
+      const { error: rpcError } = await supabase.rpc('register_fefo_exit', {
+        p_org_id: profile.organization_id,
+        p_warehouse_id: warehouseId,
+        p_product_id: moveProductId,
+        p_unit_type: detectedUnit === 'pallet' ? 'pallet' : 'unit',
+        p_quantity: qty,
+        p_note: `${reasonTag} · ${cleanNote}`,
+      });
+
+      if (rpcError) {
+        setError(rpcError.message);
+        setMoving(false);
+        return;
+      }
     } else {
-      finalNote = `=${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
-    }
+      let finalNote = '';
 
-    const { error: moveError } = await supabase.from('movements').insert({
-      organization_id: profile.organization_id,
-      product_id: moveProductId,
-      warehouse_id: warehouseId,
-      user_id: userId,
-      type: moveType,
-      quantity: qty,
-      note: finalNote,
-    });
+      if (moveType === 'SALIDA') {
+        finalNote = `-${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      } else if (currentProd) {
+        const diff = qty - currentProd.stock;
+        const sign = diff > 0 ? `+${diff}` : diff < 0 ? `${diff}` : '=';
+        const mixedPart =
+          parsedLooseQty > 0
+            ? `=${qty} pallets + ${parsedLooseQty} unidades`
+            : `=${qty} ${unitLabel}`;
+        finalNote = `${mixedPart} (${currentProd.stock} → ${qty}, ${sign}${
+          sign === '=' ? '' : ` ${unitLabel}`
+        }) · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      } else {
+        finalNote = `=${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      }
 
-    if (moveError) {
-      setError(moveError.message);
-      setMoving(false);
-      return;
+      const { error: moveError } = await supabase.from('movements').insert({
+        organization_id: profile.organization_id,
+        product_id: moveProductId,
+        warehouse_id: warehouseId,
+        user_id: userId,
+        type: moveType,
+        quantity: qty,
+        note: finalNote,
+      });
+
+      if (moveError) {
+        setError(moveError.message);
+        setMoving(false);
+        return;
+      }
     }
 
     if (isAdmin && moveType === 'ENTRADA') {
@@ -1074,6 +1155,7 @@ export default function HomePage() {
     await Promise.all([
       fetchProductsWithStock(warehouseId),
       fetchMovements(warehouseId),
+      fetchBatches(warehouseId),
     ]);
     setMoveNote('');
     setMoveQty('1');
@@ -1989,7 +2071,7 @@ export default function HomePage() {
                                   const itemStyle = getExpirationInfo(item.dateKey);
                                   return (
                                     <span
-                                      key={item.dateKey}
+                                      key={`${item.dateKey}-${item.rawUnit}`}
                                       className={
                                         itemStyle.isUrgent
                                           ? 'text-red-400 font-semibold'
