@@ -405,7 +405,6 @@ export default function HomePage() {
     );
 
     const byDate = new Map<string, { qty: number; unit: 'un.' | 'pallet' }>();
-    let datedNetMovement = 0;
 
     const chronoMovements = movements
       .filter((m) => sameSkuIds.has(m.product_id))
@@ -418,52 +417,36 @@ export default function HomePage() {
 
       const unit = extractUnitFromNote(m.note);
       const current = byDate.get(batchDate) ?? { qty: 0, unit };
-      const nextUnit = unit === 'pallet' || current.unit === 'pallet' ? 'pallet' : 'un.';
 
       if (m.type === 'ENTRADA') {
+        const nextUnit = current.qty === 0 ? unit : current.unit;
         byDate.set(batchDate, { qty: current.qty + m.quantity, unit: nextUnit });
-        datedNetMovement += m.quantity;
       } else if (m.type === 'SALIDA') {
         const nextQty = Math.max(0, current.qty - m.quantity);
-        const actualDelta = nextQty - current.qty;
-        byDate.set(batchDate, { qty: nextQty, unit: nextUnit });
-        datedNetMovement += actualDelta;
+        byDate.set(batchDate, { qty: nextQty, unit: current.unit });
       } else {
-        const nextQty = Math.max(0, m.quantity);
-        const delta = nextQty - current.qty;
-        byDate.set(batchDate, { qty: nextQty, unit: nextUnit });
-        datedNetMovement += delta;
+        const anchoredQty = Math.max(0, m.quantity);
+        byDate.set(batchDate, { qty: anchoredQty, unit });
       }
     });
 
-    let entries = Array.from(byDate.entries())
+    const entries = Array.from(byDate.entries())
       .filter(([, data]) => data.qty > 0)
       .sort((a, b) => a[0].localeCompare(b[0]));
 
-    let totalBatchQty = entries.reduce((acc, [, data]) => acc + data.qty, 0);
+    let remainingStock = Math.max(0, product.stock);
+    const clampedEntries: Array<[string, { qty: number; unit: 'un.' | 'pallet' }]> = [];
 
-    if (totalBatchQty > product.stock && totalBatchQty > 0) {
-      const ratio = product.stock / totalBatchQty;
-      const scaled = entries.map(([dateKey, data]) => ({
-        dateKey,
-        qty: Math.floor(data.qty * ratio),
-        unit: data.unit,
-      }));
-      let remainder = product.stock - scaled.reduce((acc, item) => acc + item.qty, 0);
-      for (let i = 0; i < scaled.length && remainder > 0; i += 1) {
-        scaled[i].qty += 1;
-        remainder -= 1;
-      }
-      entries = scaled
-        .filter((item) => item.qty > 0)
-        .map((item) => [item.dateKey, { qty: item.qty, unit: item.unit }]);
-      totalBatchQty = entries.reduce((acc, [, data]) => acc + data.qty, 0);
-      datedNetMovement = totalBatchQty;
+    for (const [dateKey, data] of entries) {
+      if (remainingStock <= 0) break;
+      const take = Math.min(data.qty, remainingStock);
+      clampedEntries.push([dateKey, { qty: take, unit: data.unit }]);
+      remainingStock -= take;
     }
 
-    const untrackedQty = Math.max(0, product.stock - datedNetMovement);
+    const untrackedQty = Math.max(0, remainingStock);
 
-    const items: BatchItem[] = entries.map(([dateKey, data]) => ({
+    const items: BatchItem[] = clampedEntries.map(([dateKey, data]) => ({
       dateKey,
       qty: data.qty,
       unit: formatUnitLabel(data.qty, data.unit),
