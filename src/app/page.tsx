@@ -7,6 +7,7 @@ import RfScannerPanel, {
   type RfQuickMode,
 } from '@/components/RfScannerPanel';
 import { supabase } from '@/lib/supabase';
+import { downloadCsv } from '@/lib/exportCsv';
 import { QRCodeSVG } from 'qrcode.react';
 import Barcode from 'react-barcode';
 import QrScanner from '@/components/QrScanner';
@@ -34,6 +35,7 @@ import {
   DollarSign,
   AlertTriangle,
   Layers,
+  Download,
 } from 'lucide-react';
 
 interface Product {
@@ -607,6 +609,7 @@ export default function HomePage() {
     effectivePalletPrice: number;
     palletQty: number;
     unitQty: number;
+    equivalentUnits: number;
     totalValue: number;
     riskPallets: number;
     riskUnits: number;
@@ -654,12 +657,14 @@ export default function HomePage() {
       unitQty = batch.overrideUnitQty;
     }
 
+    const equivalentUnits = palletQty * unitsPerPallet + unitQty;
     const totalValue = palletQty * effectivePalletPrice + unitQty * unitPrice;
 
     return {
       effectivePalletPrice,
       palletQty,
       unitQty,
+      equivalentUnits,
       totalValue,
       riskPallets,
       riskUnits,
@@ -1372,6 +1377,78 @@ export default function HomePage() {
     };
   }
 
+  function handleExportCatalogCsv() {
+    const today = new Date().toISOString().slice(0, 10);
+    const headers = [
+      'SKU',
+      'Producto',
+      'Estado',
+      'Pallets',
+      'Unidades sueltas',
+      'Unidades por pallet',
+      'Total equivalente (un.)',
+      'Stock minimo',
+      'Unidad minimo',
+      'Vencimiento principal',
+      'Precio unidad ($)',
+      'Precio pallet ($)',
+      'Valor total ($)',
+    ];
+
+    const rows = filteredProducts.map((p) => {
+      const status = getProductStatus(p).label;
+      const val = getProductValuation(p);
+      const minUnit = getProductMinUnit(p);
+      return [
+        p.sku,
+        p.name,
+        status,
+        val.palletQty,
+        val.unitQty,
+        p.units_per_pallet,
+        val.equivalentUnits,
+        p.min_stock,
+        minUnit === 'pallet' ? 'pallets' : 'unidades',
+        formatDateDMY(p.expiration_date),
+        Math.round(Number(p.sale_price) || 0),
+        Math.round(val.effectivePalletPrice),
+        Math.round(val.totalValue),
+      ];
+    });
+
+    downloadCsv(`dstock-catalogo-${today}.csv`, headers, rows);
+  }
+
+  function handleExportMovementsCsv() {
+    const today = new Date().toISOString().slice(0, 10);
+    const headers = [
+      'Fecha',
+      'SKU',
+      'Producto',
+      'Tipo',
+      'Cantidad',
+      'Unidad',
+      'Nota',
+    ];
+
+    const rows = filteredMovements.map((m) => {
+      const prod = products.find((p) => p.id === m.product_id);
+      const movSign = getMovementSign(m.type, m.note);
+      const movUnit = formatCatalogUnitLabel(m.quantity, extractUnitFromNote(m.note));
+      return [
+        new Date(m.created_at).toLocaleString('es-CL'),
+        prod?.sku || 'ELIMINADO',
+        prod?.name || 'Producto eliminado',
+        m.type,
+        `${movSign}${m.quantity}`,
+        movUnit,
+        cleanNoteText(m.note, m.type, m.quantity),
+      ];
+    });
+
+    downloadCsv(`dstock-movimientos-${today}.csv`, headers, rows);
+  }
+
   const activeProducts = products.filter((p) => !p.is_deleted);
 
   const inventoryTotals = activeProducts.reduce(
@@ -1382,9 +1459,10 @@ export default function HomePage() {
       acc.riskUnits += val.riskUnits;
       acc.pallets += val.palletQty;
       acc.units += val.unitQty;
+      acc.equivalentUnits += val.equivalentUnits;
       return acc;
     },
-    { value: 0, riskPallets: 0, riskUnits: 0, pallets: 0, units: 0 }
+    { value: 0, riskPallets: 0, riskUnits: 0, pallets: 0, units: 0, equivalentUnits: 0 }
   );
 
   const filteredProducts = products.filter((p) => {
@@ -2047,7 +2125,10 @@ export default function HomePage() {
                           valuation.unitQty,
                           currentProd.stock,
                           unit
-                        )}{' '}
+                        )}
+                        {valuation.palletQty > 0 && currentProd.units_per_pallet > 1
+                          ? ` (eq. ${valuation.equivalentUnits.toLocaleString('es-CL')} un.)`
+                          : ''}{' '}
                         | Stock mínimo: {currentProd.min_stock}{' '}
                         {formatCatalogUnitLabel(currentProd.min_stock, minUnit)} | Valor: $
                         {Math.round(valuation.totalValue).toLocaleString('es-CL')}
@@ -2140,6 +2221,17 @@ export default function HomePage() {
                   </button>
                 )}
               </div>
+
+              <button
+                type="button"
+                onClick={handleExportCatalogCsv}
+                disabled={filteredProducts.length === 0}
+                title="Descargar catálogo filtrado en CSV (Excel)"
+                className="flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 border border-slate-700 transition cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 text-emerald-400" />
+                Exportar CSV
+              </button>
             </div>
           </div>
 
@@ -2206,6 +2298,11 @@ export default function HomePage() {
                               prodUnit
                             )}
                           </span>
+                          {valuation.palletQty > 0 && p.units_per_pallet > 1 && (
+                            <div className="text-[11px] text-sky-400/90">
+                              Eq. {valuation.equivalentUnits.toLocaleString('es-CL')} un.
+                            </div>
+                          )}
                           <div className="text-slate-500 text-xs">
                             mín. {p.min_stock} {minUnitLabel}
                           </div>
@@ -2318,19 +2415,32 @@ export default function HomePage() {
               Últimos movimientos ({filteredMovements.length})
             </h2>
 
-            <select
-              value={movementReasonFilter}
-              onChange={(e) => setMovementReasonFilter(e.target.value)}
-              title="Filtrar movimientos por motivo"
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500 w-full sm:w-auto"
-            >
-              <option value="ALL">Todos los motivos</option>
-              {ALL_MOVEMENT_REASONS.map((reason) => (
-                <option key={reason} value={reason}>
-                  {reason}
-                </option>
-              ))}
-            </select>
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+              <select
+                value={movementReasonFilter}
+                onChange={(e) => setMovementReasonFilter(e.target.value)}
+                title="Filtrar movimientos por motivo"
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500 w-full sm:w-auto"
+              >
+                <option value="ALL">Todos los motivos</option>
+                {ALL_MOVEMENT_REASONS.map((reason) => (
+                  <option key={reason} value={reason}>
+                    {reason}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={handleExportMovementsCsv}
+                disabled={filteredMovements.length === 0}
+                title="Descargar movimientos filtrados en CSV (Excel)"
+                className="flex items-center justify-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 border border-slate-700 transition cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 text-sky-400" />
+                Exportar CSV
+              </button>
+            </div>
           </div>
 
           {filteredMovements.length === 0 ? (
@@ -2441,7 +2551,12 @@ export default function HomePage() {
                   <Layers className="w-5 h-5 text-sky-400" />
                   Lotes de {selectedBatchProduct.sku}
                 </h3>
-                <p className="text-xs text-slate-400">{selectedBatchProduct.name}</p>
+                <p className="text-xs text-slate-400">
+                  {selectedBatchProduct.name}
+                  {selectedBatchProduct.units_per_pallet > 1
+                    ? ` · ${selectedBatchProduct.units_per_pallet} un./pallet`
+                    : ''}
+                </p>
               </div>
               <button
                 type="button"
@@ -2471,46 +2586,65 @@ export default function HomePage() {
                 );
               }
 
+              const modalVal = getProductValuation(selectedBatchProduct);
+
               return (
-                <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl overflow-hidden">
-                  {prodBatches.map((b) => {
-                    const exp = getExpirationInfo(b.expiration_date);
-                    const unitLabel = b.unit_type === 'pallet' ? 'pallet' : 'un.';
-                    return (
-                      <div
-                        key={b.id}
-                        className="flex items-center justify-between px-4 py-3 bg-slate-950/60"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold text-slate-100">
-                            {b.quantity} {formatCatalogUnitLabel(b.quantity, unitLabel)}
-                          </p>
-                          <p className={`text-xs ${exp.className}`}>
-                            Venc: {formatDateDMY(b.expiration_date)}
-                            {exp.badge}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMoveProductId(selectedBatchProduct.id);
-                            setMoveType('AJUSTE');
-                            setMoveReason(MOVEMENT_REASONS.AJUSTE[0]);
-                            setMoveUnit(unitLabel);
-                            setMoveQty(String(b.quantity));
-                            setMoveLooseUnits('0');
-                            setMoveExpirationDate(b.expiration_date);
-                            setMoveManufacturedDate(b.manufactured_date || '');
-                            setSelectedBatchProduct(null);
-                          }}
-                          className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/30 cursor-pointer"
+                <>
+                  <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl overflow-hidden">
+                    {prodBatches.map((b) => {
+                      const exp = getExpirationInfo(b.expiration_date);
+                      const unitLabel = b.unit_type === 'pallet' ? 'pallet' : 'un.';
+                      const equiv =
+                        b.unit_type === 'pallet' && selectedBatchProduct.units_per_pallet > 1
+                          ? b.quantity * selectedBatchProduct.units_per_pallet
+                          : null;
+                      return (
+                        <div
+                          key={b.id}
+                          className="flex items-center justify-between px-4 py-3 bg-slate-950/60"
                         >
-                          Ajustar lote
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
+                          <div>
+                            <p className="text-sm font-semibold text-slate-100">
+                              {b.quantity} {formatCatalogUnitLabel(b.quantity, unitLabel)}
+                              {equiv !== null && (
+                                <span className="text-xs font-normal text-sky-400 ml-2">
+                                  ({equiv.toLocaleString('es-CL')} un.)
+                                </span>
+                              )}
+                            </p>
+                            <p className={`text-xs ${exp.className}`}>
+                              Venc: {formatDateDMY(b.expiration_date)}
+                              {exp.badge}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMoveProductId(selectedBatchProduct.id);
+                              setMoveType('AJUSTE');
+                              setMoveReason(MOVEMENT_REASONS.AJUSTE[0]);
+                              setMoveUnit(unitLabel);
+                              setMoveQty(String(b.quantity));
+                              setMoveLooseUnits('0');
+                              setMoveExpirationDate(b.expiration_date);
+                              setMoveManufacturedDate(b.manufactured_date || '');
+                              setSelectedBatchProduct(null);
+                            }}
+                            className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/30 cursor-pointer"
+                          >
+                            Ajustar lote
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <p className="text-xs text-slate-400 text-right">
+                    Total equivalente:{' '}
+                    <span className="text-sky-400 font-semibold">
+                      {modalVal.equivalentUnits.toLocaleString('es-CL')} un.
+                    </span>
+                  </p>
+                </>
               );
             })()}
           </div>
