@@ -72,6 +72,14 @@ const MOVEMENT_REASONS: Record<'ENTRADA' | 'SALIDA' | 'AJUSTE', string[]> = {
   AJUSTE: ['Conteo físico', 'Corrección de lote', 'Auditoría', 'Otro'],
 };
 
+const ALL_MOVEMENT_REASONS = Array.from(
+  new Set([
+    ...MOVEMENT_REASONS.ENTRADA,
+    ...MOVEMENT_REASONS.SALIDA,
+    ...MOVEMENT_REASONS.AJUSTE,
+  ])
+);
+
 const MIN_STOCK_UNITS_STORAGE_KEY = 'dstock_min_stock_units_v1';
 
 function formatRoleLabel(role: string | null | undefined) {
@@ -205,6 +213,12 @@ function extractUnitFromNote(note: string | null): 'pallet' | 'un.' {
   return /pallet/i.test(note) ? 'pallet' : 'un.';
 }
 
+function extractReasonFromNote(note: string | null): string | null {
+  if (!note) return null;
+  const match = note.match(/Motivo:\s*([^·]+)/i);
+  return match ? match[1].trim() : null;
+}
+
 function formatUnitLabel(qty: number, unit: 'un.' | 'pallet') {
   if (unit === 'pallet') {
     return qty === 1 ? 'pallet' : 'pallets';
@@ -233,6 +247,7 @@ export default function HomePage() {
   const [scannerMode, setScannerMode] = useState<'movement' | 'create'>('movement');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [movementReasonFilter, setMovementReasonFilter] = useState<string>('ALL');
 
   const skuInputRef = useRef<HTMLInputElement | null>(null);
   const nameInputRef = useRef<HTMLInputElement | null>(null);
@@ -1091,9 +1106,15 @@ export default function HomePage() {
 
   const activeProducts = products.filter((p) => !p.is_deleted);
 
-  const totalInventoryValue = activeProducts.reduce(
-    (acc, p) => acc + getProductValuation(p).totalValue,
-    0
+  const inventoryTotals = activeProducts.reduce(
+    (acc, p) => {
+      const val = getProductValuation(p);
+      acc.value += val.totalValue;
+      acc.pallets += val.palletQty;
+      acc.units += val.unitQty;
+      return acc;
+    },
+    { value: 0, pallets: 0, units: 0 }
   );
 
   const filteredProducts = products.filter((p) => {
@@ -1106,6 +1127,13 @@ export default function HomePage() {
     const skuText = String(p.sku ?? '').toLowerCase();
     const nameText = String(p.name ?? '').toLowerCase();
     return skuText.includes(q) || nameText.includes(q);
+  });
+
+  const filteredMovements = movements.filter((m) => {
+    if (movementReasonFilter === 'ALL') return true;
+    const reason = extractReasonFromNote(m.note);
+    if (!reason) return false;
+    return reason.toLowerCase() === movementReasonFilter.toLowerCase();
   });
 
   if (loading) {
@@ -1211,7 +1239,11 @@ export default function HomePage() {
               <DollarSign className="w-4 h-4 text-emerald-400" />
               <span>Valor total:</span>
               <span className="font-bold">
-                ${Math.round(totalInventoryValue).toLocaleString('es-CL')}
+                ${Math.round(inventoryTotals.value).toLocaleString('es-CL')}
+              </span>
+              <span className="text-xs text-slate-400 pl-2 border-l border-slate-700">
+                {inventoryTotals.pallets} {formatCatalogUnitLabel(inventoryTotals.pallets, 'pallet')} ·{' '}
+                {inventoryTotals.units} {formatCatalogUnitLabel(inventoryTotals.units, 'un.')}
               </span>
             </div>
 
@@ -1931,16 +1963,32 @@ export default function HomePage() {
         </section>
 
         <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-800 flex items-center justify-between">
+          <div className="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <h2 className="text-base font-semibold flex items-center gap-2">
               <History className="w-4 h-4 text-sky-400" />
-              Últimos movimientos ({movements.length})
+              Últimos movimientos ({filteredMovements.length})
             </h2>
+
+            <select
+              value={movementReasonFilter}
+              onChange={(e) => setMovementReasonFilter(e.target.value)}
+              title="Filtrar movimientos por motivo"
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500 w-full sm:w-auto"
+            >
+              <option value="ALL">Todos los motivos</option>
+              {ALL_MOVEMENT_REASONS.map((reason) => (
+                <option key={reason} value={reason}>
+                  {reason}
+                </option>
+              ))}
+            </select>
           </div>
 
-          {movements.length === 0 ? (
+          {filteredMovements.length === 0 ? (
             <p className="p-6 text-sm text-slate-400 text-center">
-              Aún no hay movimientos registrados en esta bodega.
+              {movements.length === 0
+                ? 'Aún no hay movimientos registrados en esta bodega.'
+                : 'No hay movimientos que coincidan con el motivo seleccionado.'}
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -1955,7 +2003,7 @@ export default function HomePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {movements.map((m) => {
+                  {filteredMovements.map((m) => {
                     const prod = products.find((p) => p.id === m.product_id);
                     const badgeClass =
                       m.type === 'ENTRADA'
