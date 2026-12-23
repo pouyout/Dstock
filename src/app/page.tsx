@@ -459,7 +459,8 @@ export default function HomePage() {
     palletQty: number;
     unitQty: number;
     totalValue: number;
-    riskValue: number;
+    riskPallets: number;
+    riskUnits: number;
   } {
     const unitsPerPallet = Math.max(1, Number(product.units_per_pallet) || 1);
     const unitPrice = Math.max(0, Number(product.sale_price) || 0);
@@ -470,7 +471,8 @@ export default function HomePage() {
     const batch = getBatchSummaryByProduct(product);
     let palletQty = 0;
     let unitQty = 0;
-    let riskValue = 0;
+    let riskPallets = 0;
+    let riskUnits = 0;
 
     if (batch.items.length > 0) {
       batch.items.forEach((item) => {
@@ -479,21 +481,19 @@ export default function HomePage() {
 
         const expInfo = getExpirationInfo(item.dateKey);
         if (expInfo.isUrgent) {
-          riskValue +=
-            item.rawUnit === 'pallet'
-              ? item.qty * effectivePalletPrice
-              : item.qty * unitPrice;
+          if (item.rawUnit === 'pallet') riskPallets += item.qty;
+          else riskUnits += item.qty;
         }
       });
       unitQty += batch.untrackedQty;
     } else if (getProductUnit(product) === 'pallet') {
       palletQty = product.stock;
       const expInfo = getExpirationInfo(product.expiration_date);
-      if (expInfo.isUrgent) riskValue = product.stock * effectivePalletPrice;
+      if (expInfo.isUrgent) riskPallets = product.stock;
     } else {
       unitQty = product.stock;
       const expInfo = getExpirationInfo(product.expiration_date);
-      if (expInfo.isUrgent) riskValue = product.stock * unitPrice;
+      if (expInfo.isUrgent) riskUnits = product.stock;
     }
 
     const totalValue = palletQty * effectivePalletPrice + unitQty * unitPrice;
@@ -503,7 +503,8 @@ export default function HomePage() {
       palletQty,
       unitQty,
       totalValue,
-      riskValue,
+      riskPallets,
+      riskUnits,
     };
   }
 
@@ -1126,12 +1127,13 @@ export default function HomePage() {
     (acc, p) => {
       const val = getProductValuation(p);
       acc.value += val.totalValue;
-      acc.riskValue += val.riskValue;
+      acc.riskPallets += val.riskPallets;
+      acc.riskUnits += val.riskUnits;
       if (getProductUnit(p) === 'pallet') acc.pallets += p.stock;
       else acc.units += p.stock;
       return acc;
     },
-    { value: 0, riskValue: 0, pallets: 0, units: 0 }
+    { value: 0, riskPallets: 0, riskUnits: 0, pallets: 0, units: 0 }
   );
 
   const filteredProducts = products.filter((p) => {
@@ -1264,12 +1266,15 @@ export default function HomePage() {
               </span>
             </div>
 
-            {inventoryTotals.riskValue > 0 && (
+            {(inventoryTotals.riskPallets > 0 || inventoryTotals.riskUnits > 0) && (
               <div className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300">
                 <AlertTriangle className="w-4 h-4 text-red-400" />
-                <span>En riesgo (≤30d):</span>
-                <span className="font-bold">
-                  ${Math.round(inventoryTotals.riskValue).toLocaleString('es-CL')}
+                <span>Por vencer:</span>
+                <span className="font-semibold">
+                  {inventoryTotals.riskPallets}{' '}
+                  {formatCatalogUnitLabel(inventoryTotals.riskPallets, 'pallet')} ·{' '}
+                  {inventoryTotals.riskUnits}{' '}
+                  {formatCatalogUnitLabel(inventoryTotals.riskUnits, 'un.')}
                 </span>
               </div>
             )}
