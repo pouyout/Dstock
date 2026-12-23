@@ -1,22 +1,32 @@
 {
   "name": "DStock — Control de Inventario",
   "short_name": "DStock",
-  "description": "Gestión de stock, lotes FEFO, QR/barras y pistola RF",
+  "description": "Escanea, valida y controla tu bodega sin errores.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#020617",
-  "theme_color": "#10b981",
-  "orientation": "any",
+  "theme_color": "#10B981",
+  "lang": "es-CL",
   "icons": [
     {
       "src": "/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
