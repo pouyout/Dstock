@@ -234,6 +234,20 @@ function formatCatalogUnitLabel(qty: number, unit: 'un.' | 'pallet') {
   return qty === 1 ? 'unidad' : 'unidades';
 }
 
+function formatSplitStockLabel(palletQty: number, unitQty: number, fallbackStock: number, fallbackUnit: 'un.' | 'pallet') {
+  const parts: string[] = [];
+  if (palletQty > 0) {
+    parts.push(`${palletQty} ${formatCatalogUnitLabel(palletQty, 'pallet')}`);
+  }
+  if (unitQty > 0) {
+    parts.push(`${unitQty} ${formatCatalogUnitLabel(unitQty, 'un.')}`);
+  }
+  if (parts.length > 0) {
+    return parts.join(' · ');
+  }
+  return `${fallbackStock} ${formatCatalogUnitLabel(fallbackStock, fallbackUnit)}`;
+}
+
 export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -1108,7 +1122,14 @@ export default function HomePage() {
       };
     }
 
-    if (product.stock <= product.min_stock) {
+    const minUnit = getProductMinUnit(product);
+    const valuation = getProductValuation(product);
+    const thresholdQty =
+      minUnit === 'pallet' ? valuation.palletQty : valuation.unitQty;
+    const hasSplitUnits = valuation.palletQty > 0 && valuation.unitQty > 0;
+    const effectiveStockForAlert = hasSplitUnits ? thresholdQty : product.stock;
+
+    if (effectiveStockForAlert <= product.min_stock) {
       return {
         label: 'STOCK BAJO',
         className: 'bg-yellow-500/15 text-yellow-300 border border-yellow-500/30',
@@ -1129,8 +1150,8 @@ export default function HomePage() {
       acc.value += val.totalValue;
       acc.riskPallets += val.riskPallets;
       acc.riskUnits += val.riskUnits;
-      if (getProductUnit(p) === 'pallet') acc.pallets += p.stock;
-      else acc.units += p.stock;
+      acc.pallets += val.palletQty;
+      acc.units += val.unitQty;
       return acc;
     },
     { value: 0, riskPallets: 0, riskUnits: 0, pallets: 0, units: 0 }
@@ -1548,10 +1569,11 @@ export default function HomePage() {
             >
               <option value="">Selecciona un producto...</option>
               {activeProducts.map((p) => {
+                const val = getProductValuation(p);
                 const unit = getProductUnit(p);
                 return (
                   <option key={p.id} value={p.id}>
-                    {p.sku} — {p.name} (Stock: {p.stock} {formatCatalogUnitLabel(p.stock, unit)})
+                    {p.sku} — {p.name} ({formatSplitStockLabel(val.palletQty, val.unitQty, p.stock, unit)})
                   </option>
                 );
               })}
@@ -1746,9 +1768,14 @@ export default function HomePage() {
                         ({currentProd.units_per_pallet} un./pallet)
                       </p>
                       <p className="text-xs text-slate-400 pt-1 print:hidden">
-                        Stock actual: {currentProd.stock}{' '}
-                        {formatCatalogUnitLabel(currentProd.stock, unit)} | Stock mínimo:{' '}
-                        {currentProd.min_stock}{' '}
+                        Stock actual:{' '}
+                        {formatSplitStockLabel(
+                          valuation.palletQty,
+                          valuation.unitQty,
+                          currentProd.stock,
+                          unit
+                        )}{' '}
+                        | Stock mínimo: {currentProd.min_stock}{' '}
                         {formatCatalogUnitLabel(currentProd.min_stock, minUnit)} | Valor: $
                         {Math.round(valuation.totalValue).toLocaleString('es-CL')}
                       </p>
@@ -1860,7 +1887,6 @@ export default function HomePage() {
                     const baseExpStyle = getExpirationInfo(p.expiration_date);
                     const prodUnit = getProductUnit(p);
                     const prodMinUnit = getProductMinUnit(p);
-                    const stockUnitLabel = formatCatalogUnitLabel(p.stock, prodUnit);
                     const minUnitLabel = formatCatalogUnitLabel(p.min_stock, prodMinUnit);
                     const valuation = getProductValuation(p);
 
@@ -1890,7 +1916,12 @@ export default function HomePage() {
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
                           <span className="font-semibold">
-                            {p.stock} {stockUnitLabel}
+                            {formatSplitStockLabel(
+                              valuation.palletQty,
+                              valuation.unitQty,
+                              p.stock,
+                              prodUnit
+                            )}
                           </span>
                           <div className="text-slate-500 text-xs">
                             mín. {p.min_stock} {minUnitLabel}
