@@ -1,6 +1,11 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRfScanner } from '@/hooks/useRfScanner';
+import RfScannerPanel, {
+  type RfProductTarget,
+  type RfQuickMode,
+} from '@/components/RfScannerPanel';
 import { supabase } from '@/lib/supabase';
 import { QRCodeSVG } from 'qrcode.react';
 import Barcode from 'react-barcode';
@@ -342,6 +347,11 @@ export default function HomePage() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  const [rfQuickMode, setRfQuickMode] = useState<RfQuickMode>('select');
+  const [rfLastCode, setRfLastCode] = useState('');
+  const [pendingRfDeleteProduct, setPendingRfDeleteProduct] =
+    useState<RfProductTarget | null>(null);
+
   const roleNormalized = String(profile?.role || '').toLowerCase().trim();
   const isAdmin =
     roleNormalized === 'admin' ||
@@ -391,23 +401,26 @@ export default function HomePage() {
     return Math.max(0, qty);
   }
 
-  function getProductUnit(product: Product): 'un.' | 'pallet' {
-    const skuKey = String(product.sku || '').toUpperCase();
-    const sameSkuIds = new Set(
-      products
-        .filter((p) => !p.is_deleted && String(p.sku || '').toUpperCase() === skuKey)
-        .map((p) => p.id)
-    );
-    const hasPalletBatch = batches.some(
-      (b) => sameSkuIds.has(b.product_id) && b.unit_type === 'pallet' && b.quantity > 0
-    );
-    if (hasPalletBatch) return 'pallet';
+  const getProductUnit = useCallback(
+    (product: Product): 'un.' | 'pallet' => {
+      const skuKey = String(product.sku || '').toUpperCase();
+      const sameSkuIds = new Set(
+        products
+          .filter((p) => !p.is_deleted && String(p.sku || '').toUpperCase() === skuKey)
+          .map((p) => p.id)
+      );
+      const hasPalletBatch = batches.some(
+        (b) => sameSkuIds.has(b.product_id) && b.unit_type === 'pallet' && b.quantity > 0
+      );
+      if (hasPalletBatch) return 'pallet';
 
-    const hasPalletMovement = movements.some(
-      (m) => sameSkuIds.has(m.product_id) && /pallet/i.test(m.note || '')
-    );
-    return hasPalletMovement ? 'pallet' : 'un.';
-  }
+      const hasPalletMovement = movements.some(
+        (m) => sameSkuIds.has(m.product_id) && /pallet/i.test(m.note || '')
+      );
+      return hasPalletMovement ? 'pallet' : 'un.';
+    },
+    [products, batches, movements]
+  );
 
   function getProductMinUnit(product: Product): 'un.' | 'pallet' {
     const skuKey = String(product.sku || '').trim().toUpperCase();
@@ -416,6 +429,75 @@ export default function HomePage() {
     }
     return getProductUnit(product);
   }
+
+  const handleRfScan = useCallback(
+    (rawCode: string) => {
+      const code = rawCode.trim().toUpperCase();
+      if (!code) return;
+      setRfLastCode(code);
+      setError('');
+      setSuccessMsg('');
+
+      const matched = products.find(
+        (p) => !p.is_deleted && p.sku.trim().toUpperCase() === code
+      );
+
+      if (rfQuickMode === 'delete') {
+        if (!isAdmin) {
+          setError(`RF ${code}: solo administradores pueden eliminar productos.`);
+          return;
+        }
+        if (!matched) {
+          setError(`RF ${code}: no existe un producto activo con ese SKU.`);
+          return;
+        }
+        setPendingRfDeleteProduct({
+          id: matched.id,
+          sku: matched.sku,
+          name: matched.name,
+        });
+        return;
+      }
+
+      if (!matched) {
+        setSearchTerm(code);
+        setSku(code);
+        setSuccessMsg(`RF ${code}: SKU no encontrado; listo para crear producto.`);
+        setTimeout(() => nameInputRef.current?.focus(), 50);
+        return;
+      }
+
+      setMoveProductId(matched.id);
+      setSearchTerm(matched.sku);
+      setMoveUnit(getProductUnit(matched));
+      if (matched.expiration_date) {
+        setMoveExpirationDate(matched.expiration_date);
+      }
+      setMoveManufacturedDate(
+        isValidManufacturedDate(matched.manufactured_date)
+          ? matched.manufactured_date || ''
+          : ''
+      );
+
+      if (rfQuickMode === 'entrada') {
+        setMoveType('ENTRADA');
+        setMoveReason(MOVEMENT_REASONS.ENTRADA[0]);
+        setMoveQty('1');
+      } else if (rfQuickMode === 'salida') {
+        setMoveType('SALIDA');
+        setMoveReason(MOVEMENT_REASONS.SALIDA[0]);
+        setMoveQty('1');
+      }
+
+      setSuccessMsg(`RF ${code}: seleccionado ${matched.sku} — ${matched.name}.`);
+    },
+    [products, rfQuickMode, isAdmin, getProductUnit]
+  );
+
+  useRfScanner({
+    enabled: Boolean(profile && warehouseId && !pendingRfDeleteProduct && !showScanner),
+    onScan: handleRfScan,
+  });
 
   function getBatchSummaryByProduct(product: Product): {
     items: BatchItem[];
@@ -1180,10 +1262,10 @@ export default function HomePage() {
     setMoving(false);
   }
 
-  async function handleToggleDeleteProduct(product: Product) {
+  async function handleToggleDeleteProduct(product: Product, skipConfirm = false) {
     if (!isAdmin) return;
     const newState = !product.is_deleted;
-    if (newState) {
+    if (newState && !skipConfirm) {
       const confirmed = window.confirm(
         `¿Deseas marcar "${product.sku} — ${product.name}" como ELIMINADO?`
       );
@@ -1630,6 +1712,25 @@ export default function HomePage() {
             </form>
           </section>
         )}
+
+        <RfScannerPanel
+          mode={rfQuickMode}
+          onModeChange={setRfQuickMode}
+          lastCode={rfLastCode}
+          pendingDeleteProduct={pendingRfDeleteProduct}
+          onCancelDelete={() => setPendingRfDeleteProduct(null)}
+          onConfirmDelete={async (target) => {
+            const fullProduct = products.find((p) => p.id === target.id);
+            setPendingRfDeleteProduct(null);
+            if (fullProduct && !fullProduct.is_deleted) {
+              await handleToggleDeleteProduct(fullProduct, true);
+            }
+          }}
+          onOpenCameraScanner={() => {
+            setScannerMode('movement');
+            setShowScanner(true);
+          }}
+        />
 
         <section className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
           <div className="flex items-center justify-between">
