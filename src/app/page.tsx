@@ -226,6 +226,9 @@ function extractExpirationFromNote(note: string | null): string | null {
 
 function extractUnitFromNote(note: string | null): 'pallet' | 'un.' {
   if (!note) return 'un.';
+  const prefix = note.split(/[·(]/)[0] || '';
+  if (/\bpallet(s)?\b/i.test(prefix)) return 'pallet';
+  if (/\bun(idad(es)?|\.)?\b/i.test(prefix)) return 'un.';
   return /pallet/i.test(note) ? 'pallet' : 'un.';
 }
 
