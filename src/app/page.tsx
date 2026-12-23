@@ -28,6 +28,7 @@ import {
   Check,
   DollarSign,
   AlertTriangle,
+  Layers,
 } from 'lucide-react';
 
 interface Product {
@@ -280,6 +281,7 @@ export default function HomePage() {
   const [batches, setBatches] = useState<InventoryBatchRow[]>([]);
   const [minStockUnits, setMinStockUnits] = useState<Record<string, 'un.' | 'pallet'>>({});
   const [selectedQr, setSelectedQr] = useState<Product | null>(null);
+  const [selectedBatchProduct, setSelectedBatchProduct] = useState<Product | null>(null);
   const [showScanner, setShowScanner] = useState(false);
   const [scannerMode, setScannerMode] = useState<'movement' | 'create'>('movement');
   const [searchTerm, setSearchTerm] = useState('');
@@ -331,7 +333,6 @@ export default function HomePage() {
   const [moveType, setMoveType] = useState<'ENTRADA' | 'SALIDA' | 'AJUSTE'>('ENTRADA');
   const [moveReason, setMoveReason] = useState<string>(MOVEMENT_REASONS.ENTRADA[0]);
   const [moveQty, setMoveQty] = useState('1');
-  const [moveLooseQty, setMoveLooseQty] = useState('0');
   const [moveUnit, setMoveUnit] = useState<'un.' | 'pallet'>('un.');
   const [moveManufacturedDate, setMoveManufacturedDate] = useState('');
   const [moveExpirationDate, setMoveExpirationDate] = useState('');
@@ -350,7 +351,6 @@ export default function HomePage() {
 
   const selectedMoveProduct = products.find((p) => p.id === moveProductId) || null;
   const parsedMoveQty = Number(moveQty) || 0;
-  const parsedLooseQty = Math.max(0, Number(moveLooseQty) || 0);
 
   useEffect(() => {
     try {
@@ -420,6 +420,7 @@ export default function HomePage() {
   function getBatchSummaryByProduct(product: Product): {
     items: BatchItem[];
     untrackedQty: number;
+    hasDbBatches: boolean;
     overridePalletQty?: number;
     overrideUnitQty?: number;
   } {
@@ -441,7 +442,7 @@ export default function HomePage() {
           rawUnit,
         };
       });
-      return { items, untrackedQty: 0 };
+      return { items, untrackedQty: 0, hasDbBatches: true };
     }
 
     const byDate = new Map<string, { qty: number; unit: 'un.' | 'pallet' }>();
@@ -502,6 +503,7 @@ export default function HomePage() {
     return {
       items,
       untrackedQty,
+      hasDbBatches: false,
       overridePalletQty: latestMixedAdjust
         ? (latestMixedAdjust as { pallets: number; units: number }).pallets
         : undefined,
@@ -553,7 +555,11 @@ export default function HomePage() {
       if (expInfo.isUrgent) riskUnits = product.stock;
     }
 
-    if (batch.overridePalletQty !== undefined && batch.overrideUnitQty !== undefined) {
+    if (
+      !batch.hasDbBatches &&
+      batch.overridePalletQty !== undefined &&
+      batch.overrideUnitQty !== undefined
+    ) {
       palletQty = batch.overridePalletQty;
       unitQty = batch.overrideUnitQty;
     }
@@ -1041,8 +1047,12 @@ export default function HomePage() {
     setSuccessMsg('');
 
     const qty = Number(moveQty);
-    if (!qty || qty <= 0) {
-      setError('La cantidad debe ser mayor a 0.');
+    if (Number.isNaN(qty) || (moveType === 'AJUSTE' ? qty < 0 : qty <= 0)) {
+      setError(
+        moveType === 'AJUSTE'
+          ? 'La cantidad ajustada debe ser 0 o mayor.'
+          : 'La cantidad debe ser mayor a 0.'
+      );
       return;
     }
 
@@ -1103,25 +1113,25 @@ export default function HomePage() {
         setMoving(false);
         return;
       }
-    } else {
-      let finalNote = '';
+    } else if (moveType === 'AJUSTE') {
+      const { error: rpcError } = await supabase.rpc('register_batch_adjustment', {
+        p_org_id: profile.organization_id,
+        p_warehouse_id: warehouseId,
+        p_product_id: moveProductId,
+        p_unit_type: detectedUnit === 'pallet' ? 'pallet' : 'unit',
+        p_new_quantity: qty,
+        p_expiration_date: moveExpirationDate,
+        p_manufactured_date: validFab,
+        p_note: `${reasonTag} · ${cleanNote}`,
+      });
 
-      if (moveType === 'SALIDA') {
-        finalNote = `-${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
-      } else if (currentProd) {
-        const diff = qty - currentProd.stock;
-        const sign = diff > 0 ? `+${diff}` : diff < 0 ? `${diff}` : '=';
-        const mixedPart =
-          parsedLooseQty > 0
-            ? `=${qty} pallets + ${parsedLooseQty} unidades`
-            : `=${qty} ${unitLabel}`;
-        finalNote = `${mixedPart} (${currentProd.stock} → ${qty}, ${sign}${
-          sign === '=' ? '' : ` ${unitLabel}`
-        }) · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
-      } else {
-        finalNote = `=${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      if (rpcError) {
+        setError(rpcError.message);
+        setMoving(false);
+        return;
       }
-
+    } else {
+      const finalNote = `-${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
       const { error: moveError } = await supabase.from('movements').insert({
         organization_id: profile.organization_id,
         product_id: moveProductId,
@@ -1159,13 +1169,12 @@ export default function HomePage() {
     ]);
     setMoveNote('');
     setMoveQty('1');
-    setMoveLooseQty('0');
     setMoveManufacturedDate('');
     setSuccessMsg(
       moveType === 'SALIDA'
-        ? `Sistema: ${moveReason} registrada (-${qty} ${unitLabel} · Venc: ${expDMY}).`
+        ? `Sistema: ${moveReason} registrada (-${qty} ${unitLabel} · FEFO).`
         : moveType === 'AJUSTE'
-        ? `Sistema: ${moveReason} aplicada · Venc: ${expDMY}.`
+        ? `Sistema: ${moveReason} aplicada en lote (${qty} ${unitLabel} · Venc: ${expDMY}).`
         : `Sistema: ${moveReason} registrada (+${qty} ${unitLabel} · Venc: ${expDMY}).`
     );
     setMoving(false);
@@ -1652,7 +1661,7 @@ export default function HomePage() {
 
           <form
             onSubmit={handleRegisterMovement}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-9 gap-3"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-8 gap-3"
           >
             <select
               required
@@ -1694,7 +1703,6 @@ export default function HomePage() {
                 const nextType = e.target.value as 'ENTRADA' | 'SALIDA' | 'AJUSTE';
                 setMoveType(nextType);
                 setMoveReason(MOVEMENT_REASONS[nextType][0]);
-                if (nextType !== 'AJUSTE') setMoveLooseQty('0');
               }}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             >
@@ -1718,11 +1726,11 @@ export default function HomePage() {
 
             <input
               type="number"
-              min="1"
+              min={moveType === 'AJUSTE' ? '0' : '1'}
               required
               placeholder={
                 moveType === 'AJUSTE'
-                  ? 'Pallets o stock'
+                  ? 'Nueva cant. del lote'
                   : moveType === 'ENTRADA'
                   ? 'Cantidad a sumar'
                   : 'Cantidad a restar'
@@ -1731,18 +1739,6 @@ export default function HomePage() {
               onChange={(e) => setMoveQty(e.target.value)}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
             />
-
-            {moveType === 'AJUSTE' && (
-              <input
-                type="number"
-                min="0"
-                placeholder="Un. sueltas"
-                title="Unidades sueltas opcionales para ajuste mixto"
-                value={moveLooseQty}
-                onChange={(e) => setMoveLooseQty(e.target.value)}
-                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-              />
-            )}
 
             <select
               value={moveUnit}
@@ -1777,7 +1773,7 @@ export default function HomePage() {
               placeholder={`Detalle obligatorio para ${moveReason} (ej: Boleta #102)`}
               value={moveNote}
               onChange={(e) => setMoveNote(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-9 focus:outline-none focus:border-emerald-500"
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-8 focus:outline-none focus:border-emerald-500"
             />
           </form>
 
@@ -1786,20 +1782,14 @@ export default function HomePage() {
               <p className="text-xs text-slate-400">
                 {moveType === 'AJUSTE' ? (
                   <>
-                    Nuevo stock:{' '}
-                    <span className="text-sky-400 font-semibold">{projectedStock}</span> →
-                    Quedará en:{' '}
-                    <span className="text-slate-200 font-semibold">{projectedStock}</span>{' '}
+                    Ajuste en lote:{' '}
+                    <span className="text-sky-400 font-semibold">
+                      {parsedMoveQty} {formatCatalogUnitLabel(parsedMoveQty, moveUnit)}
+                    </span>{' '}
                     <span className="text-slate-300">
-                      (base {selectedMoveProduct.stock},{' '}
-                      {diffPreview >= 0 ? `+${diffPreview}` : diffPreview}{' '}
-                      {formatCatalogUnitLabel(Math.abs(diffPreview), moveUnit)})
+                      (base total {selectedMoveProduct.stock}, ref. diff{' '}
+                      {diffPreview >= 0 ? `+${diffPreview}` : diffPreview})
                     </span>
-                    {parsedLooseQty > 0 && (
-                      <span className="text-emerald-400 ml-2">
-                        · Desglose: {parsedMoveQty} pallets + {parsedLooseQty} unidades
-                      </span>
-                    )}
                   </>
                 ) : moveType === 'ENTRADA' ? (
                   <>
@@ -1818,17 +1808,12 @@ export default function HomePage() {
                   </>
                 ) : (
                   <>
-                    Nuevo stock:{' '}
+                    Salida FEFO:{' '}
                     <span className="text-amber-300 font-semibold">
-                      {projectedStock}
-                    </span>{' '}
-                    → Quedará en:{' '}
-                    <span className="text-slate-200 font-semibold">
-                      {projectedStock}
+                      -{parsedMoveQty} {formatCatalogUnitLabel(parsedMoveQty, moveUnit)}
                     </span>{' '}
                     <span className="text-slate-300">
-                      (base {selectedMoveProduct.stock} -{parsedMoveQty}{' '}
-                      {formatCatalogUnitLabel(parsedMoveQty, moveUnit)})
+                      (descuenta primero lotes próximos a vencer)
                     </span>
                   </>
                 )}
@@ -1932,14 +1917,24 @@ export default function HomePage() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="print:hidden flex items-center gap-2 text-sm font-semibold px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 transition cursor-pointer shrink-0"
-            >
-              <Printer className="w-4 h-4" />
-              Imprimir etiqueta
-            </button>
+            <div className="print:hidden flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setSelectedBatchProduct(selectedQr)}
+                className="flex items-center gap-2 text-sm font-semibold px-4 py-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 transition cursor-pointer"
+              >
+                <Layers className="w-4 h-4 text-sky-400" />
+                Ver lotes
+              </button>
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="flex items-center gap-2 text-sm font-semibold px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 transition cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                Imprimir etiqueta
+              </button>
+            </div>
           </section>
         )}
 
@@ -2054,7 +2049,11 @@ export default function HomePage() {
                             mín. {p.min_stock} {minUnitLabel}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-400">
+                        <td
+                          className="px-4 py-3 text-xs text-slate-400 cursor-pointer hover:text-slate-200"
+                          onClick={() => setSelectedBatchProduct(p)}
+                          title="Ver detalle de lotes"
+                        >
                           <div className="space-y-0.5">
                             {isValidManufacturedDate(p.manufactured_date) && (
                               <div>Fab: {formatDateDMY(p.manufactured_date)}</div>
@@ -2271,6 +2270,90 @@ export default function HomePage() {
           )}
         </section>
       </div>
+
+      {selectedBatchProduct && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-semibold text-slate-100 flex items-center gap-2">
+                  <Layers className="w-5 h-5 text-sky-400" />
+                  Lotes de {selectedBatchProduct.sku}
+                </h3>
+                <p className="text-xs text-slate-400">{selectedBatchProduct.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedBatchProduct(null)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {(() => {
+              const skuKey = String(selectedBatchProduct.sku || '').toUpperCase();
+              const sameSkuIds = new Set(
+                products
+                  .filter((p) => !p.is_deleted && String(p.sku || '').toUpperCase() === skuKey)
+                  .map((p) => p.id)
+              );
+              const prodBatches = batches.filter(
+                (b) => sameSkuIds.has(b.product_id) && b.quantity > 0
+              );
+
+              if (prodBatches.length === 0) {
+                return (
+                  <p className="text-sm text-slate-400 py-4 text-center">
+                    Este SKU aún no tiene lotes registrados en <code>inventory_batches</code>.
+                  </p>
+                );
+              }
+
+              return (
+                <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl overflow-hidden">
+                  {prodBatches.map((b) => {
+                    const exp = getExpirationInfo(b.expiration_date);
+                    const unitLabel = b.unit_type === 'pallet' ? 'pallet' : 'un.';
+                    return (
+                      <div
+                        key={b.id}
+                        className="flex items-center justify-between px-4 py-3 bg-slate-950/60"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-slate-100">
+                            {b.quantity} {formatCatalogUnitLabel(b.quantity, unitLabel)}
+                          </p>
+                          <p className={`text-xs ${exp.className}`}>
+                            Venc: {formatDateDMY(b.expiration_date)}
+                            {exp.badge}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoveProductId(selectedBatchProduct.id);
+                            setMoveType('AJUSTE');
+                            setMoveReason(MOVEMENT_REASONS.AJUSTE[0]);
+                            setMoveUnit(unitLabel);
+                            setMoveQty(String(b.quantity));
+                            setMoveExpirationDate(b.expiration_date);
+                            setMoveManufacturedDate(b.manufactured_date || '');
+                            setSelectedBatchProduct(null);
+                          }}
+                          className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 border border-sky-500/30 cursor-pointer"
+                        >
+                          Ajustar lote
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </div>
+        </div>
+      )}
 
       {showInviteModal && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
