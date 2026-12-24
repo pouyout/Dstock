@@ -54,6 +54,7 @@ interface Product {
 
 interface Profile {
   organization_id: string;
+  warehouse_id: string | null;
   full_name: string | null;
   role: string;
   org_name?: string;
@@ -313,6 +314,7 @@ export default function HomePage() {
 
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteRole, setInviteRole] = useState<'operator' | 'admin'>('operator');
+  const [inviteWarehouseId, setInviteWarehouseId] = useState('');
   const [generatedCode, setGeneratedCode] = useState('');
   const [generatingCode, setGeneratingCode] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -767,6 +769,10 @@ export default function HomePage() {
   }
 
   async function loadWarehouseData(whId: string) {
+    if (profile && !isAdmin && profile.warehouse_id && whId !== profile.warehouse_id) {
+      setError('No tienes permiso para acceder a otra bodega.');
+      return;
+    }
     setWarehouseId(whId);
     setMoveProductId('');
     setSelectedQr(null);
@@ -799,7 +805,7 @@ export default function HomePage() {
 
         const { data: profileData, error: profileError } = await supabase
           .from('profiles')
-          .select('organization_id, full_name, role')
+          .select('organization_id, warehouse_id, full_name, role')
           .eq('id', user.id)
           .maybeSingle();
 
@@ -812,6 +818,10 @@ export default function HomePage() {
           return;
         }
 
+        const profRole = String(profileData.role || '').toLowerCase().trim();
+        const userIsAdmin =
+          profRole === 'admin' || profRole === 'owner' || profRole === 'administrador';
+
         let orgName = 'Mi Empresa';
         if (profileData.organization_id) {
           const { data: orgData } = await supabase
@@ -822,11 +832,17 @@ export default function HomePage() {
           if (orgData?.name) orgName = orgData.name;
         }
 
-        const { data: whList } = await supabase
+        let whQuery = supabase
           .from('warehouses')
           .select('id, name')
           .eq('organization_id', profileData.organization_id)
           .order('created_at', { ascending: true });
+
+        if (!userIsAdmin && profileData.warehouse_id) {
+          whQuery = whQuery.eq('id', profileData.warehouse_id);
+        }
+
+        const { data: whList } = await whQuery;
 
         if (active) {
           setProfile({
@@ -838,16 +854,21 @@ export default function HomePage() {
           const list = (whList || []) as WarehouseItem[];
           setWarehouses(list);
 
-          if (list.length > 0) {
-            const firstWhId = list[0].id;
-            setWarehouseId(firstWhId);
+          const targetWhId =
+            !userIsAdmin && profileData.warehouse_id
+              ? profileData.warehouse_id
+              : list[0]?.id || '';
+
+          if (targetWhId) {
+            setWarehouseId(targetWhId);
+            setInviteWarehouseId(targetWhId);
             await Promise.all([
-              fetchProductsWithStock(firstWhId),
-              fetchMovements(firstWhId),
-              fetchBatches(firstWhId),
+              fetchProductsWithStock(targetWhId),
+              fetchMovements(targetWhId),
+              fetchBatches(targetWhId),
             ]);
           } else {
-            setError('No se encontró una bodega para tu empresa.');
+            setError('No tienes una bodega asignada. Contacta a tu administrador.');
           }
         }
       } catch (err) {
@@ -894,6 +915,7 @@ export default function HomePage() {
 
     const nextList = [...warehouses, data as WarehouseItem];
     setWarehouses(nextList);
+    setInviteWarehouseId(data.id);
     setNewWarehouseName('');
     setShowNewWarehouseModal(false);
     setCreatingWarehouse(false);
@@ -911,6 +933,12 @@ export default function HomePage() {
 
   async function handleGenerateInviteCode() {
     if (!profile || !isAdmin) return;
+    const targetWhId = inviteWarehouseId || warehouseId;
+    if (!targetWhId) {
+      setError('Selecciona una bodega para asignar al invitado.');
+      return;
+    }
+
     setError('');
     setSuccessMsg('');
     setGeneratingCode(true);
@@ -921,6 +949,7 @@ export default function HomePage() {
 
     const { error: invError } = await supabase.from('team_invites').insert({
       organization_id: profile.organization_id,
+      warehouse_id: targetWhId,
       code,
       role: inviteRole,
       created_by: userId,
@@ -929,8 +958,11 @@ export default function HomePage() {
     if (invError) {
       setError(`No se pudo generar el código: ${invError.message}`);
     } else {
+      const whName = warehouses.find((w) => w.id === targetWhId)?.name || 'bodega';
       setGeneratedCode(code);
-      setSuccessMsg(`Código ${code} generado. Válido por 24 horas (un solo uso).`);
+      setSuccessMsg(
+        `Código ${code} generado para ${whName}. Válido por 24 horas (un solo uso).`
+      );
     }
     setGeneratingCode(false);
   }
@@ -1645,30 +1677,36 @@ export default function HomePage() {
               <span className="text-slate-600">·</span>
               <div className="inline-flex items-center gap-1.5 shrink-0">
                 <Warehouse className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <select
-                  value={warehouseId}
-                  onChange={(e) => loadWarehouseData(e.target.value)}
-                  title="Seleccionar bodega activa"
-                  className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-0.5 text-xs font-medium text-slate-100 focus:outline-none focus:border-emerald-500 cursor-pointer"
-                >
-                  {warehouses.map((wh) => (
-                    <option key={wh.id} value={wh.id}>
-                      {wh.name}
-                    </option>
-                  ))}
-                </select>
-                {isAdmin && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNewWarehouseName('');
-                      setShowNewWarehouseModal(true);
-                    }}
-                    className="text-xs px-2 py-0.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 transition cursor-pointer whitespace-nowrap"
-                    title="Crear nueva bodega"
-                  >
-                    + Bodega
-                  </button>
+                {isAdmin ? (
+                  <>
+                    <select
+                      value={warehouseId}
+                      onChange={(e) => loadWarehouseData(e.target.value)}
+                      title="Seleccionar bodega activa"
+                      className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-0.5 text-xs font-medium text-slate-100 focus:outline-none focus:border-emerald-500 cursor-pointer"
+                    >
+                      {warehouses.map((wh) => (
+                        <option key={wh.id} value={wh.id}>
+                          {wh.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewWarehouseName('');
+                        setShowNewWarehouseModal(true);
+                      }}
+                      className="text-xs px-2 py-0.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 transition cursor-pointer whitespace-nowrap"
+                      title="Crear nueva bodega"
+                    >
+                      + Bodega
+                    </button>
+                  </>
+                ) : (
+                  <span className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-0.5 text-xs font-medium text-slate-200 whitespace-nowrap">
+                    {warehouses.find((w) => w.id === warehouseId)?.name || 'Bodega asignada'}
+                  </span>
                 )}
               </div>
               <span className="text-slate-600">·</span>
@@ -1717,6 +1755,7 @@ export default function HomePage() {
                 onClick={() => {
                   setGeneratedCode('');
                   setCopiedCode(false);
+                  setInviteWarehouseId(warehouseId || warehouses[0]?.id || '');
                   setShowInviteModal(true);
                 }}
                 className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 transition w-fit cursor-pointer whitespace-nowrap"
@@ -2843,6 +2882,23 @@ export default function HomePage() {
                 >
                   <option value="operator">Operario</option>
                   <option value="admin">Administrador (a)</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Bodega asignada
+                </label>
+                <select
+                  value={inviteWarehouseId}
+                  onChange={(e) => setInviteWarehouseId(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                >
+                  {warehouses.map((wh) => (
+                    <option key={wh.id} value={wh.id}>
+                      {wh.name}
+                    </option>
+                  ))}
                 </select>
               </div>
 
