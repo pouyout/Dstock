@@ -2,7 +2,6 @@
 
 import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import RfDemoShowcase from '@/components/RfDemoShowcase';
 import { Eye, EyeOff, Check, X, LogIn, UserPlus } from 'lucide-react';
 
 function hasSequentialChars(value: string, minRun = 4): boolean {
@@ -156,7 +155,7 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 flex flex-col items-center justify-center gap-6 p-6">
+    <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
       <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 sm:p-8 space-y-6 shadow-2xl">
         <div className="text-center space-y-2">
           <img
@@ -365,13 +364,6 @@ export default function LoginPage() {
               : 'Crear cuenta'}
           </button>
         </form>
-      </div>
-
-      <div className="w-full max-w-md">
-        <RfDemoShowcase
-          videoUrl={process.env.NEXT_PUBLIC_RF_DEMO_VIDEO_URL}
-          compact
-        />
       </div>
     </main>
   );
