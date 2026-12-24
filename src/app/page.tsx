@@ -695,6 +695,7 @@ export default function HomePage() {
       .select(
         'id, sku, name, sale_price, pallet_price, units_per_pallet, min_stock, manufactured_date, expiration_date, is_deleted'
       )
+      .eq('warehouse_id', whId)
       .order('created_at', { ascending: false });
 
     if (prodError) {
@@ -1062,6 +1063,7 @@ export default function HomePage() {
       .from('products')
       .insert({
         organization_id: profile.organization_id,
+        warehouse_id: warehouseId,
         sku: cleanSku,
         name: name.trim(),
         sale_price: parsedUnitPrice,
