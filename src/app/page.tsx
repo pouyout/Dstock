@@ -38,6 +38,8 @@ import {
   Warehouse,
   Users,
   UserCircle2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 interface Product {
@@ -118,6 +120,14 @@ const ALL_MOVEMENT_REASONS = Array.from(
 );
 
 const MIN_STOCK_UNITS_STORAGE_KEY = 'dstock_min_stock_units_v1';
+
+function isSyntheticRutEmail(email: string | null | undefined): boolean {
+  return Boolean(email && email.toLowerCase().endsWith('@rut.dstock.local'));
+}
+
+function cleanRut(value: string): string {
+  return value.replace(/[^0-9kK]/g, '').toUpperCase();
+}
 
 function formatRoleLabel(role: string | null | undefined) {
   const normalized = String(role || '').toLowerCase().trim();
@@ -304,6 +314,7 @@ export default function HomePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [userId, setUserId] = useState('');
   const [userEmail, setUserEmail] = useState('');
+  const [authEmailRaw, setAuthEmailRaw] = useState('');
   const [warehouses, setWarehouses] = useState<WarehouseItem[]>([]);
   const [warehouseId, setWarehouseId] = useState('');
   const [showNewWarehouseModal, setShowNewWarehouseModal] = useState(false);
@@ -338,7 +349,12 @@ export default function HomePage() {
   const [profileAddress, setProfileAddress] = useState('');
   const [profileBirthDate, setProfileBirthDate] = useState('');
   const [profileEmailInput, setProfileEmailInput] = useState('');
+  const [profileCurrentPassword, setProfileCurrentPassword] = useState('');
   const [profileNewPassword, setProfileNewPassword] = useState('');
+  const [profileConfirmPassword, setProfileConfirmPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
 
   const [products, setProducts] = useState<Product[]>([]);
@@ -933,7 +949,10 @@ export default function HomePage() {
 
         if (!active) return;
         setUserId(user.id);
-        setUserEmail(user.email || '');
+        const rawEmail = user.email || '';
+        setAuthEmailRaw(rawEmail);
+        const cleanUserEmail = isSyntheticRutEmail(rawEmail) ? '' : rawEmail;
+        setUserEmail(cleanUserEmail);
 
         const { data: profileData, error: profileError } = await supabase
           .from('profiles')
@@ -985,7 +1004,7 @@ export default function HomePage() {
           setProfilePhone(profileData.phone || '');
           setProfileAddress(profileData.address || '');
           setProfileBirthDate(profileData.birth_date || '');
-          setProfileEmailInput(user.email || '');
+          setProfileEmailInput(cleanUserEmail);
 
           const list = (whList || []) as WarehouseItem[];
           setWarehouses(list);
@@ -1128,6 +1147,31 @@ export default function HomePage() {
       return;
     }
 
+    const nextEmail = profileEmailInput.trim().toLowerCase();
+    const wantsEmailChange =
+      Boolean(nextEmail) &&
+      !isSyntheticRutEmail(nextEmail) &&
+      nextEmail !== userEmail.toLowerCase();
+
+    const wantsPasswordChange = Boolean(
+      profileCurrentPassword || profileNewPassword || profileConfirmPassword
+    );
+
+    if (wantsPasswordChange) {
+      if (!profileCurrentPassword) {
+        setError('Ingresa tu contraseña actual para poder cambiarla.');
+        return;
+      }
+      if (profileNewPassword.length < 6) {
+        setError('La nueva contraseña debe tener al menos 6 caracteres.');
+        return;
+      }
+      if (profileNewPassword !== profileConfirmPassword) {
+        setError('La nueva contraseña y su confirmación no coinciden.');
+        return;
+      }
+    }
+
     setError('');
     setSuccessMsg('');
     setSavingProfile(true);
@@ -1145,20 +1189,34 @@ export default function HomePage() {
       return;
     }
 
-    const nextEmail = profileEmailInput.trim().toLowerCase();
-    const emailChanged = nextEmail && nextEmail !== userEmail.toLowerCase();
-    const passwordChanged = profileNewPassword.length >= 6;
+    if (wantsPasswordChange) {
+      const loginEmailForVerify =
+        authEmailRaw ||
+        userEmail ||
+        (profile?.rut ? `${cleanRut(profile.rut).toLowerCase()}@rut.dstock.local` : '');
 
-    if (profileNewPassword && profileNewPassword.length < 6) {
-      setError('La nueva contraseña debe tener al menos 6 caracteres.');
-      setSavingProfile(false);
-      return;
+      if (!loginEmailForVerify) {
+        setError('No se pudo verificar la cuenta actual para cambiar la contraseña.');
+        setSavingProfile(false);
+        return;
+      }
+
+      const { error: verifyError } = await supabase.auth.signInWithPassword({
+        email: loginEmailForVerify,
+        password: profileCurrentPassword,
+      });
+
+      if (verifyError) {
+        setError('La contraseña actual es incorrecta.');
+        setSavingProfile(false);
+        return;
+      }
     }
 
-    if (emailChanged || passwordChanged) {
+    if (wantsEmailChange || wantsPasswordChange) {
       const authPatch: { email?: string; password?: string } = {};
-      if (emailChanged) authPatch.email = nextEmail;
-      if (passwordChanged) authPatch.password = profileNewPassword;
+      if (wantsEmailChange) authPatch.email = nextEmail;
+      if (wantsPasswordChange) authPatch.password = profileNewPassword;
 
       const { error: authError } = await supabase.auth.updateUser(authPatch);
       if (authError) {
@@ -1166,7 +1224,10 @@ export default function HomePage() {
         setSavingProfile(false);
         return;
       }
-      if (emailChanged) setUserEmail(nextEmail);
+      if (wantsEmailChange) {
+        setUserEmail(nextEmail);
+        setAuthEmailRaw(nextEmail);
+      }
     }
 
     setProfile((prev) =>
@@ -1180,12 +1241,19 @@ export default function HomePage() {
           }
         : prev
     );
+    setProfileCurrentPassword('');
     setProfileNewPassword('');
+    setProfileConfirmPassword('');
+    setShowCurrentPassword(false);
+    setShowNewPassword(false);
+    setShowConfirmNewPassword(false);
     setShowProfileModal(false);
     setSavingProfile(false);
     setSuccessMsg(
-      emailChanged
+      wantsEmailChange
         ? 'Perfil actualizado. Si cambiaste tu correo, revisa tu bandeja para confirmar.'
+        : wantsPasswordChange
+        ? 'Perfil y contraseña actualizados correctamente.'
         : 'Perfil actualizado correctamente.'
     );
   }
@@ -2134,8 +2202,13 @@ export default function HomePage() {
                 setProfilePhone(profile.phone || '');
                 setProfileAddress(profile.address || '');
                 setProfileBirthDate(profile.birth_date || '');
-                setProfileEmailInput(userEmail);
+                setProfileEmailInput(isSyntheticRutEmail(userEmail) ? '' : userEmail);
+                setProfileCurrentPassword('');
                 setProfileNewPassword('');
+                setProfileConfirmPassword('');
+                setShowCurrentPassword(false);
+                setShowNewPassword(false);
+                setShowConfirmNewPassword(false);
                 setShowProfileModal(true);
               }}
               className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 transition w-fit cursor-pointer whitespace-nowrap"
@@ -3066,7 +3139,7 @@ export default function HomePage() {
 
       {showProfileModal && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-5">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-semibold text-slate-100 flex items-center gap-2">
                 <UserCircle2 className="w-5 h-5 text-emerald-400" />
@@ -3149,18 +3222,87 @@ export default function HomePage() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  Nueva contraseña (opcional, mín. 6 caracteres)
-                </label>
-                <input
-                  type="password"
-                  minLength={6}
-                  value={profileNewPassword}
-                  onChange={(e) => setProfileNewPassword(e.target.value)}
-                  placeholder="Dejar en blanco para no cambiar"
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                />
+              <div className="pt-2 border-t border-slate-800 space-y-3">
+                <p className="text-xs font-semibold text-slate-300">
+                  Cambiar contraseña (opcional)
+                </p>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Contraseña actual</label>
+                  <div className="relative">
+                    <input
+                      type={showCurrentPassword ? 'text' : 'password'}
+                      value={profileCurrentPassword}
+                      onChange={(e) => setProfileCurrentPassword(e.target.value)}
+                      placeholder="Tu contraseña actual"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentPassword((prev) => !prev)}
+                      className="text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                      title={showCurrentPassword ? 'Ocultar' : 'Mostrar'}
+                    >
+                      {showCurrentPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Contraseña nueva</label>
+                  <div className="relative">
+                    <input
+                      type={showNewPassword ? 'text' : 'password'}
+                      value={profileNewPassword}
+                      onChange={(e) => setProfileNewPassword(e.target.value)}
+                      placeholder="Mínimo 6 caracteres"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      className="text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                      title={showNewPassword ? 'Ocultar' : 'Mostrar'}
+                    >
+                      {showNewPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">
+                    Confirmar contraseña
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showConfirmNewPassword ? 'text' : 'password'}
+                      value={profileConfirmPassword}
+                      onChange={(e) => setProfileConfirmPassword(e.target.value)}
+                      placeholder="Repite la nueva contraseña"
+                      className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:border-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmNewPassword((prev) => !prev)}
+                      className="text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                      title={showConfirmNewPassword ? 'Ocultar' : 'Mostrar'}
+                    >
+                      {showConfirmNewPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
