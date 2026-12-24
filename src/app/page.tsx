@@ -305,6 +305,10 @@ export default function HomePage() {
   const [newWarehouseName, setNewWarehouseName] = useState('');
   const [creatingWarehouse, setCreatingWarehouse] = useState(false);
 
+  const [editingWarehouse, setEditingWarehouse] = useState(false);
+  const [warehouseNameInput, setWarehouseNameInput] = useState('');
+  const [savingWarehouse, setSavingWarehouse] = useState(false);
+
   const [onboardingTab, setOnboardingTab] = useState<'create' | 'join'>(() => {
     if (typeof window === 'undefined') return 'create';
     try {
@@ -321,6 +325,7 @@ export default function HomePage() {
   const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
   const [loadingTeam, setLoadingTeam] = useState(false);
   const [removingMemberId, setRemovingMemberId] = useState('');
+  const [updatingMemberId, setUpdatingMemberId] = useState('');
 
   const [products, setProducts] = useState<Product[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
@@ -546,6 +551,7 @@ export default function HomePage() {
         !pendingRfDeleteProduct &&
         !showScanner &&
         !showNewWarehouseModal &&
+        !editingWarehouse &&
         !showTeamModal
     ),
     onScan: handleRfScan,
@@ -808,6 +814,51 @@ export default function HomePage() {
     setLoadingTeam(false);
   }
 
+  async function handleUpdateTeamMemberAssignment(
+    member: TeamMember,
+    nextWarehouseId: string,
+    nextRole: string
+  ) {
+    setError('');
+    setSuccessMsg('');
+    setUpdatingMemberId(member.id);
+
+    const normalizedWarehouseId = nextWarehouseId ? nextWarehouseId : null;
+    const normalizedRole = nextRole === 'admin' ? 'admin' : 'operator';
+
+    const { data, error: rpcError } = await supabase.rpc(
+      'update_team_member_assignment',
+      {
+        p_member_id: member.id,
+        p_warehouse_id: normalizedWarehouseId,
+        p_role: normalizedRole,
+      }
+    );
+
+    if (rpcError) {
+      setError(rpcError.message);
+    } else if (!data?.ok) {
+      setError(data?.error || 'No se pudo actualizar la asignación del usuario.');
+    } else {
+      setTeamMembers((prev) =>
+        prev.map((m) =>
+          m.id === member.id
+            ? { ...m, warehouse_id: normalizedWarehouseId, role: normalizedRole }
+            : m
+        )
+      );
+      const whName =
+        warehouses.find((w) => w.id === normalizedWarehouseId)?.name ||
+        'Sin bodega asignada';
+      setSuccessMsg(
+        `Asignación actualizada para "${member.full_name || 'Usuario'}": ${formatRoleLabel(
+          normalizedRole
+        )} · ${whName}.`
+      );
+    }
+    setUpdatingMemberId('');
+  }
+
   async function handleRemoveTeamMember(member: TeamMember) {
     const label = member.full_name || 'este usuario';
     const confirmed = window.confirm(
@@ -1019,6 +1070,33 @@ export default function HomePage() {
     setCreatingWarehouse(false);
     await loadWarehouseData(data.id);
     setSuccessMsg(`Bodega "${data.name}" creada y seleccionada.`);
+  }
+
+  async function handleUpdateWarehouseName(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile?.organization_id || !isAdmin || !warehouseId) return;
+    const cleanName = warehouseNameInput.trim();
+    if (!cleanName) return;
+
+    setError('');
+    setSuccessMsg('');
+    setSavingWarehouse(true);
+
+    const { error: whError } = await supabase
+      .from('warehouses')
+      .update({ name: cleanName })
+      .eq('id', warehouseId);
+
+    if (whError) {
+      setError(`No se pudo actualizar la bodega: ${whError.message}`);
+    } else {
+      setWarehouses((prev) =>
+        prev.map((w) => (w.id === warehouseId ? { ...w, name: cleanName } : w))
+      );
+      setEditingWarehouse(false);
+      setSuccessMsg(`Nombre de bodega actualizado a "${cleanName}".`);
+    }
+    setSavingWarehouse(false);
   }
 
   async function handleLogout() {
@@ -1809,6 +1887,7 @@ export default function HomePage() {
 
   const projectedStock = getProjectedStock(selectedMoveProduct, moveType, parsedMoveQty);
   const diffPreview = selectedMoveProduct ? parsedMoveQty - selectedMoveProduct.stock : 0;
+  const activeWarehouseName = warehouses.find((w) => w.id === warehouseId)?.name || '';
 
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
@@ -1860,6 +1939,17 @@ export default function HomePage() {
                     <button
                       type="button"
                       onClick={() => {
+                        setWarehouseNameInput(activeWarehouseName);
+                        setEditingWarehouse(true);
+                      }}
+                      className="text-slate-400 hover:text-sky-400 p-1 rounded hover:bg-slate-900 transition cursor-pointer shrink-0"
+                      title="Cambiar nombre de la bodega activa"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         setNewWarehouseName('');
                         setShowNewWarehouseModal(true);
                       }}
@@ -1871,7 +1961,7 @@ export default function HomePage() {
                   </>
                 ) : (
                   <span className="bg-slate-900 border border-slate-800 rounded-lg px-2.5 py-0.5 text-xs font-medium text-slate-200 whitespace-nowrap">
-                    {warehouses.find((w) => w.id === warehouseId)?.name || 'Bodega asignada'}
+                    {activeWarehouseName || 'Bodega asignada'}
                   </span>
                 )}
               </div>
@@ -2868,7 +2958,7 @@ export default function HomePage() {
 
       {showTeamModal && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl p-6 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-semibold text-slate-100 flex items-center gap-2">
                 <Users className="w-5 h-5 text-sky-400" />
@@ -2890,16 +2980,25 @@ export default function HomePage() {
                 No hay usuarios registrados en tu empresa.
               </p>
             ) : (
-              <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl overflow-hidden max-h-80 overflow-y-auto">
+              <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl overflow-hidden max-h-96 overflow-y-auto">
                 {teamMembers.map((member) => {
                   const whName =
                     warehouses.find((w) => w.id === member.warehouse_id)?.name ||
                     'Sin bodega asignada';
                   const isSelf = member.id === userId;
+                  const normalizedRole =
+                    String(member.role || '').toLowerCase().trim() === 'admin' ||
+                    String(member.role || '').toLowerCase().trim() === 'owner' ||
+                    String(member.role || '').toLowerCase().trim() === 'administrador'
+                      ? 'admin'
+                      : 'operator';
+                  const isBusy =
+                    updatingMemberId === member.id || removingMemberId === member.id;
+
                   return (
                     <div
                       key={member.id}
-                      className="flex items-center justify-between gap-3 px-4 py-3 bg-slate-950/60"
+                      className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 px-4 py-3 bg-slate-950/60"
                     >
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-100 truncate">
@@ -2914,16 +3013,57 @@ export default function HomePage() {
                           {formatRoleLabel(member.role)} · {whName}
                         </p>
                       </div>
+
                       {!isSelf && (
-                        <button
-                          type="button"
-                          disabled={removingMemberId === member.id}
-                          onClick={() => handleRemoveTeamMember(member)}
-                          className="flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 disabled:opacity-50 transition cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          {removingMemberId === member.id ? 'Eliminando...' : 'Eliminar'}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <select
+                            disabled={isBusy}
+                            value={member.warehouse_id || ''}
+                            onChange={(e) =>
+                              handleUpdateTeamMemberAssignment(
+                                member,
+                                e.target.value,
+                                normalizedRole
+                              )
+                            }
+                            title="Asignar bodega"
+                            className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-50 cursor-pointer"
+                          >
+                            <option value="">Sin bodega asignada</option>
+                            {warehouses.map((wh) => (
+                              <option key={wh.id} value={wh.id}>
+                                {wh.name}
+                              </option>
+                            ))}
+                          </select>
+
+                          <select
+                            disabled={isBusy}
+                            value={normalizedRole}
+                            onChange={(e) =>
+                              handleUpdateTeamMemberAssignment(
+                                member,
+                                member.warehouse_id || '',
+                                e.target.value
+                              )
+                            }
+                            title="Cambiar rol"
+                            className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500 disabled:opacity-50 cursor-pointer"
+                          >
+                            <option value="operator">Operario</option>
+                            <option value="admin">Administrador (a)</option>
+                          </select>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRemoveTeamMember(member)}
+                            className="flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 disabled:opacity-50 transition cursor-pointer shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {removingMemberId === member.id ? 'Eliminando...' : 'Eliminar'}
+                          </button>
+                        </div>
                       )}
                     </div>
                   );
@@ -2979,6 +3119,57 @@ export default function HomePage() {
                   className="px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 cursor-pointer"
                 >
                   {creatingWarehouse ? 'Creando...' : 'Crear bodega'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editingWarehouse && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-slate-100">
+                Cambiar nombre de la bodega
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingWarehouse(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateWarehouseName} className="space-y-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Nombre de la bodega
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={warehouseNameInput}
+                  onChange={(e) => setWarehouseNameInput(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingWarehouse(false)}
+                  className="px-4 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingWarehouse}
+                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 cursor-pointer"
+                >
+                  {savingWarehouse ? 'Guardando...' : 'Guardar'}
                 </button>
               </div>
             </form>
