@@ -36,6 +36,7 @@ import {
   Layers,
   Download,
   Warehouse,
+  Users,
 } from 'lucide-react';
 
 interface Product {
@@ -53,11 +54,18 @@ interface Product {
 }
 
 interface Profile {
-  organization_id: string;
+  organization_id: string | null;
   warehouse_id: string | null;
   full_name: string | null;
   role: string;
   org_name?: string;
+}
+
+interface TeamMember {
+  id: string;
+  full_name: string | null;
+  role: string;
+  warehouse_id: string | null;
 }
 
 interface WarehouseItem {
@@ -297,10 +305,39 @@ export default function HomePage() {
   const [newWarehouseName, setNewWarehouseName] = useState('');
   const [creatingWarehouse, setCreatingWarehouse] = useState(false);
 
+  const [onboardingTab, setOnboardingTab] = useState<'create' | 'join'>(() => {
+    if (typeof window === 'undefined') return 'create';
+    try {
+      return window.localStorage.getItem('dstock_entry_type') === 'user' ? 'join' : 'create';
+    } catch {
+      return 'create';
+    }
+  });
+  const [newOrgName, setNewOrgName] = useState('');
+  const [newInitialWhName, setNewInitialWhName] = useState('Bodega Principal');
+  const [creatingOrg, setCreatingOrg] = useState(false);
+
+  const [showTeamModal, setShowTeamModal] = useState(false);
+  const [teamMembers, setTeamMembers] = useState<TeamMember[]>([]);
+  const [loadingTeam, setLoadingTeam] = useState(false);
+  const [removingMemberId, setRemovingMemberId] = useState('');
+
   const [products, setProducts] = useState<Product[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
   const [batches, setBatches] = useState<InventoryBatchRow[]>([]);
-  const [minStockUnits, setMinStockUnits] = useState<Record<string, 'un.' | 'pallet'>>({});
+  const [minStockUnits, setMinStockUnits] = useState<Record<string, 'un.' | 'pallet'>>(() => {
+    if (typeof window === 'undefined') return {};
+    try {
+      const raw = window.localStorage.getItem(MIN_STOCK_UNITS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<string, 'un.' | 'pallet'>;
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      return {};
+    }
+    return {};
+  });
   const [selectedQr, setSelectedQr] = useState<Product | null>(null);
   const [selectedBatchProduct, setSelectedBatchProduct] = useState<Product | null>(null);
   const [showScanner, setShowScanner] = useState(false);
@@ -383,20 +420,6 @@ export default function HomePage() {
     moveType === 'AJUSTE' && moveUnit === 'pallet'
       ? Math.max(0, Number(moveLooseUnits) || 0)
       : 0;
-
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(MIN_STOCK_UNITS_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, 'un.' | 'pallet'>;
-        if (parsed && typeof parsed === 'object') {
-          setMinStockUnits(parsed);
-        }
-      }
-    } catch {
-      setMinStockUnits({});
-    }
-  }, []);
 
   function saveMinStockUnitForSku(productSku: string, unit: 'un.' | 'pallet') {
     const key = String(productSku || '').trim().toUpperCase();
@@ -518,11 +541,12 @@ export default function HomePage() {
 
   useRfScanner({
     enabled: Boolean(
-      profile &&
+      profile?.organization_id &&
         warehouseId &&
         !pendingRfDeleteProduct &&
         !showScanner &&
-        !showNewWarehouseModal
+        !showNewWarehouseModal &&
+        !showTeamModal
     ),
     onScan: handleRfScan,
   });
@@ -768,6 +792,48 @@ export default function HomePage() {
     }
   }
 
+  async function fetchTeamMembers(orgId: string) {
+    setLoadingTeam(true);
+    const { data, error: teamError } = await supabase
+      .from('profiles')
+      .select('id, full_name, role, warehouse_id')
+      .eq('organization_id', orgId)
+      .order('full_name', { ascending: true });
+
+    if (!teamError && data) {
+      setTeamMembers(data as TeamMember[]);
+    } else if (teamError) {
+      setError(`No se pudo cargar el equipo: ${teamError.message}`);
+    }
+    setLoadingTeam(false);
+  }
+
+  async function handleRemoveTeamMember(member: TeamMember) {
+    const label = member.full_name || 'este usuario';
+    const confirmed = window.confirm(
+      `¿Eliminar a "${label}" de tu empresa? Perderá acceso de inmediato (el historial de movimientos se conserva).`
+    );
+    if (!confirmed) return;
+
+    setError('');
+    setSuccessMsg('');
+    setRemovingMemberId(member.id);
+
+    const { data, error: rpcError } = await supabase.rpc('remove_team_member', {
+      p_member_id: member.id,
+    });
+
+    if (rpcError) {
+      setError(rpcError.message);
+    } else if (!data?.ok) {
+      setError(data?.error || 'No se pudo eliminar al usuario.');
+    } else {
+      setTeamMembers((prev) => prev.filter((m) => m.id !== member.id));
+      setSuccessMsg(`Usuario "${label}" eliminado de la empresa.`);
+    }
+    setRemovingMemberId('');
+  }
+
   async function loadWarehouseData(whId: string) {
     if (profile && !isAdmin && profile.warehouse_id && whId !== profile.warehouse_id) {
       setError('No tienes permiso para acceder a otra bodega.');
@@ -814,7 +880,8 @@ export default function HomePage() {
           return;
         }
 
-        if (!profileData) {
+        if (!profileData || !profileData.organization_id) {
+          if (active) setLoading(false);
           return;
         }
 
@@ -823,14 +890,12 @@ export default function HomePage() {
           profRole === 'admin' || profRole === 'owner' || profRole === 'administrador';
 
         let orgName = 'Mi Empresa';
-        if (profileData.organization_id) {
-          const { data: orgData } = await supabase
-            .from('organizations')
-            .select('name')
-            .eq('id', profileData.organization_id)
-            .maybeSingle();
-          if (orgData?.name) orgName = orgData.name;
-        }
+        const { data: orgData } = await supabase
+          .from('organizations')
+          .select('name')
+          .eq('id', profileData.organization_id)
+          .maybeSingle();
+        if (orgData?.name) orgName = orgData.name;
 
         let whQuery = supabase
           .from('warehouses')
@@ -888,9 +953,42 @@ export default function HomePage() {
     };
   }, []);
 
+  async function handleCreateOrganizationAndWarehouse(e: React.FormEvent) {
+    e.preventDefault();
+    const orgClean = newOrgName.trim();
+    const whClean = newInitialWhName.trim();
+    if (!orgClean || !whClean) return;
+
+    setError('');
+    setSuccessMsg('');
+    setCreatingOrg(true);
+
+    const { data, error: rpcError } = await supabase.rpc(
+      'create_organization_and_warehouse',
+      {
+        p_org_name: orgClean,
+        p_warehouse_name: whClean,
+      }
+    );
+
+    if (rpcError) {
+      setError(rpcError.message);
+      setCreatingOrg(false);
+      return;
+    }
+
+    if (!data?.ok) {
+      setError(data?.error || 'No se pudo crear la empresa.');
+      setCreatingOrg(false);
+      return;
+    }
+
+    window.location.reload();
+  }
+
   async function handleCreateWarehouse(e: React.FormEvent) {
     e.preventDefault();
-    if (!profile || !isAdmin) return;
+    if (!profile?.organization_id || !isAdmin) return;
     const cleanName = newWarehouseName.trim();
     if (!cleanName) return;
 
@@ -932,7 +1030,7 @@ export default function HomePage() {
   }
 
   async function handleGenerateInviteCode() {
-    if (!profile || !isAdmin) return;
+    if (!profile?.organization_id || !isAdmin) return;
     const targetWhId = inviteWarehouseId || warehouseId;
     if (!targetWhId) {
       setError('Selecciona una bodega para asignar al invitado.');
@@ -1004,7 +1102,7 @@ export default function HomePage() {
 
   async function handleUpdateOrganizationName(e: React.FormEvent) {
     e.preventDefault();
-    if (!profile || !isAdmin) return;
+    if (!profile?.organization_id || !isAdmin) return;
     const cleanName = orgNameInput.trim();
     if (!cleanName) return;
 
@@ -1076,7 +1174,7 @@ export default function HomePage() {
 
   async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
-    if (!profile || !warehouseId) return;
+    if (!profile?.organization_id || !warehouseId) return;
     setError('');
     setSuccessMsg('');
 
@@ -1230,7 +1328,7 @@ export default function HomePage() {
 
   async function handleRegisterMovement(e: React.FormEvent) {
     e.preventDefault();
-    if (!profile || !warehouseId || !moveProductId) return;
+    if (!profile?.organization_id || !warehouseId || !moveProductId) return;
     setError('');
     setSuccessMsg('');
 
@@ -1586,7 +1684,7 @@ export default function HomePage() {
     );
   }
 
-  if (!profile) {
+  if (!profile || !profile.organization_id) {
     return (
       <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
         <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-5">
@@ -1596,13 +1694,43 @@ export default function HomePage() {
               alt="DStock"
               className="h-12 w-auto mx-auto object-contain mb-2"
             />
-            <div className="inline-flex items-center justify-center w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-400 mb-1">
-              <KeyRound className="w-5 h-5" />
-            </div>
-            <h1 className="text-xl font-bold">Vincular a una empresa</h1>
+            <h1 className="text-xl font-bold">Bienvenido a DStock</h1>
             <p className="text-sm text-slate-400">
-              Ingresa el código que te dio tu administrador para entrar a DStock.
+              Crea tu propia empresa y bodega como Administrador, o únete a una existente con un código.
             </p>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-950 border border-slate-800 rounded-xl">
+            <button
+              type="button"
+              onClick={() => {
+                setOnboardingTab('create');
+                setError('');
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                onboardingTab === 'create'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Building2 className="w-4 h-4" />
+              Crear mi empresa
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setOnboardingTab('join');
+                setError('');
+              }}
+              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                onboardingTab === 'join'
+                  ? 'bg-sky-500 text-slate-950'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <KeyRound className="w-4 h-4" />
+              Unirme con código
+            </button>
           </div>
 
           {error && (
@@ -1611,30 +1739,68 @@ export default function HomePage() {
             </div>
           )}
 
-          <form onSubmit={handleRedeemInvite} className="space-y-4">
-            <input
-              type="text"
-              required
-              placeholder="Ej: DST-7K4M"
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-3 text-center font-mono text-lg tracking-widest uppercase focus:outline-none focus:border-emerald-500"
-            />
-            <button
-              type="submit"
-              disabled={joining || !joinCode.trim()}
-              className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-3 rounded-lg transition cursor-pointer"
-            >
-              {joining ? 'Vinculando...' : 'Canjear código'}
-            </button>
-          </form>
+          {onboardingTab === 'create' ? (
+            <form onSubmit={handleCreateOrganizationAndWarehouse} className="space-y-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Nombre de tu empresa
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ej: Distribuidora Central"
+                  value={newOrgName}
+                  onChange={(e) => setNewOrgName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Nombre de tu primera bodega
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ej: Bodega Principal"
+                  value={newInitialWhName}
+                  onChange={(e) => setNewInitialWhName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={creatingOrg || !newOrgName.trim() || !newInitialWhName.trim()}
+                className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-3 rounded-lg transition cursor-pointer"
+              >
+                {creatingOrg ? 'Creando empresa...' : 'Crear empresa y entrar como Admin'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleRedeemInvite} className="space-y-4">
+              <input
+                type="text"
+                required
+                placeholder="Ej: DST-7K4M"
+                value={joinCode}
+                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-3 text-center font-mono text-lg tracking-widest uppercase focus:outline-none focus:border-sky-500"
+              />
+              <button
+                type="submit"
+                disabled={joining || !joinCode.trim()}
+                className="w-full bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-3 rounded-lg transition cursor-pointer"
+              >
+                {joining ? 'Vinculando...' : 'Canjear código'}
+              </button>
+            </form>
+          )}
 
           <button
             type="button"
             onClick={handleLogout}
             className="w-full text-sm text-slate-400 hover:text-red-300 transition cursor-pointer pt-2"
           >
-            Cerrar sesión ({userEmail})
+            Cerrar sesión{userEmail ? ` (${userEmail})` : ''}
           </button>
         </div>
       </main>
@@ -1750,19 +1916,34 @@ export default function HomePage() {
             )}
 
             {isAdmin && (
-              <button
-                type="button"
-                onClick={() => {
-                  setGeneratedCode('');
-                  setCopiedCode(false);
-                  setInviteWarehouseId(warehouseId || warehouses[0]?.id || '');
-                  setShowInviteModal(true);
-                }}
-                className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 transition w-fit cursor-pointer whitespace-nowrap"
-              >
-                <KeyRound className="w-4 h-4 shrink-0" />
-                Generar código
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTeamModal(true);
+                    if (profile.organization_id) {
+                      fetchTeamMembers(profile.organization_id);
+                    }
+                  }}
+                  className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 transition w-fit cursor-pointer whitespace-nowrap"
+                >
+                  <Users className="w-4 h-4 text-sky-400 shrink-0" />
+                  Equipo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setGeneratedCode('');
+                    setCopiedCode(false);
+                    setInviteWarehouseId(warehouseId || warehouses[0]?.id || '');
+                    setShowInviteModal(true);
+                  }}
+                  className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 transition w-fit cursor-pointer whitespace-nowrap"
+                >
+                  <KeyRound className="w-4 h-4 shrink-0" />
+                  Generar código
+                </button>
+              </>
             )}
 
             <button
@@ -2684,6 +2865,74 @@ export default function HomePage() {
           )}
         </section>
       </div>
+
+      {showTeamModal && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-slate-100 flex items-center gap-2">
+                <Users className="w-5 h-5 text-sky-400" />
+                Equipo de {profile.org_name || 'tu empresa'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowTeamModal(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {loadingTeam ? (
+              <p className="text-sm text-slate-400 py-4 text-center">Cargando equipo...</p>
+            ) : teamMembers.length === 0 ? (
+              <p className="text-sm text-slate-400 py-4 text-center">
+                No hay usuarios registrados en tu empresa.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl overflow-hidden max-h-80 overflow-y-auto">
+                {teamMembers.map((member) => {
+                  const whName =
+                    warehouses.find((w) => w.id === member.warehouse_id)?.name ||
+                    'Sin bodega asignada';
+                  const isSelf = member.id === userId;
+                  return (
+                    <div
+                      key={member.id}
+                      className="flex items-center justify-between gap-3 px-4 py-3 bg-slate-950/60"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-100 truncate">
+                          {member.full_name || 'Usuario sin nombre'}
+                          {isSelf && (
+                            <span className="ml-2 text-[11px] font-normal text-emerald-400">
+                              (Tú)
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-slate-400">
+                          {formatRoleLabel(member.role)} · {whName}
+                        </p>
+                      </div>
+                      {!isSelf && (
+                        <button
+                          type="button"
+                          disabled={removingMemberId === member.id}
+                          onClick={() => handleRemoveTeamMember(member)}
+                          className="flex items-center gap-1 text-xs font-semibold px-2.5 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 text-red-400 border border-red-500/30 disabled:opacity-50 transition cursor-pointer shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {removingMemberId === member.id ? 'Eliminando...' : 'Eliminar'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {showNewWarehouseModal && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
