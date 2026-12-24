@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import PasswordChecklist, {
   getPasswordChecks,
@@ -8,17 +8,17 @@ import PasswordChecklist, {
 } from '@/components/PasswordChecklist';
 import {
   Building2,
-  User,
-  LogIn,
-  UserPlus,
-  AlertCircle,
-  CheckCircle2,
+  UserCheck,
   Eye,
   EyeOff,
+  MailCheck,
+  ArrowLeft,
 } from 'lucide-react';
 
-type AuthMode = 'login' | 'register';
-type EntryType = 'company' | 'user';
+type Mode = 'login' | 'signup';
+type EntryType = 'admin' | 'user';
+
+const ENTRY_TYPE_STORAGE_KEY = 'dstock_entry_type';
 
 function cleanRut(value: string): string {
   return value.replace(/[^0-9kK]/g, '').toUpperCase();
@@ -35,7 +35,7 @@ function formatRut(value: string): string {
 
 function isValidRut(value: string): boolean {
   const clean = cleanRut(value);
-  if (clean.length < 2) return false;
+  if (clean.length < 7 || clean.length > 9) return false;
   const body = clean.slice(0, -1);
   const dv = clean.slice(-1);
   if (!/^\d+$/.test(body)) return false;
@@ -46,16 +46,12 @@ function isValidRut(value: string): boolean {
     sum += Number(body[i]) * multiplier;
     multiplier = multiplier === 7 ? 2 : multiplier + 1;
   }
-  const rest = 11 - (sum % 11);
-  const expectedDv = rest === 11 ? '0' : rest === 10 ? 'K' : String(rest);
+  const mod = 11 - (sum % 11);
+  const expectedDv = mod === 11 ? '0' : mod === 10 ? 'K' : String(mod);
   return dv === expectedDv;
 }
 
-function isSyntheticRutEmail(email: string | null | undefined): boolean {
-  return Boolean(email && email.toLowerCase().endsWith('@rut.dstock.local'));
-}
-
-export function validateStrongPassword(password: string): string | null {
+function validateStrongPassword(password: string): string | null {
   if (password.length < 8) {
     return 'La contraseña debe tener al menos 8 caracteres.';
   }
@@ -74,238 +70,333 @@ export function validateStrongPassword(password: string): string | null {
   return null;
 }
 
+function isAdminRole(role: string | null | undefined): boolean {
+  const normalized = String(role || '').toLowerCase().trim();
+  return (
+    normalized === 'admin' ||
+    normalized === 'owner' ||
+    normalized === 'administrador'
+  );
+}
+
 export default function LoginPage() {
-  const [authMode, setAuthMode] = useState<AuthMode>('login');
-  const [entryType, setEntryType] = useState<EntryType>('company');
+  const [mode, setMode] = useState<Mode>('login');
+  const [entryType, setEntryType] = useState<EntryType>('admin');
+
+  const [identifier, setIdentifier] = useState('');
   const [fullName, setFullName] = useState('');
   const [rut, setRut] = useState('');
   const [email, setEmail] = useState('');
-  const [birthDate, setBirthDate] = useState('');
-  const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
-  const [identifier, setIdentifier] = useState('');
+  const [address, setAddress] = useState('');
+  const [birthDate, setBirthDate] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [resetting, setResetting] = useState(false);
-  const [error, setError] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
 
-  async function resolveLoginEmail(rawIdentifier: string): Promise<string> {
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
+  const [pendingConfirmationEmail, setPendingConfirmationEmail] = useState('');
+  const [resendingEmail, setResendingEmail] = useState(false);
+
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [sendingReset, setSendingReset] = useState(false);
+  const [resetSentMsg, setResetSentMsg] = useState('');
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(ENTRY_TYPE_STORAGE_KEY);
+      if (saved === 'admin' || saved === 'user') {
+        setEntryType(saved);
+      }
+    } catch {
+      return;
+    }
+  }, []);
+
+  function selectEntryType(next: EntryType) {
+    setEntryType(next);
+    setError('');
+    setInfoMsg('');
+    try {
+      window.localStorage.setItem(ENTRY_TYPE_STORAGE_KEY, next);
+    } catch {
+      return;
+    }
+  }
+
+  async function resolveAuthEmail(rawIdentifier: string): Promise<string> {
     const trimmed = rawIdentifier.trim();
     if (!trimmed) return '';
+    if (trimmed.includes('@')) {
+      return trimmed.toLowerCase();
+    }
 
+    const clean = cleanRut(trimmed);
     const { data, error: rpcError } = await supabase.rpc('resolve_login_email', {
-      p_identifier: trimmed,
+      p_identifier: clean,
     });
 
     if (!rpcError && typeof data === 'string' && data.trim()) {
       return data.trim().toLowerCase();
     }
 
-    if (trimmed.includes('@')) return trimmed.toLowerCase();
-    return `${cleanRut(trimmed).toLowerCase()}@rut.dstock.local`;
+    return `${clean.toLowerCase()}@rut.dstock.local`;
   }
 
-  async function handleResetPassword() {
-    setError('');
-    setSuccessMsg('');
-
-    const raw = identifier.trim() || email.trim();
-    if (!raw) {
-      setError('Ingresa tu correo electrónico o RUT para recuperar tu contraseña.');
-      return;
-    }
-
-    setResetting(true);
-    try {
-      const resolvedEmail = await resolveLoginEmail(raw);
-      if (!resolvedEmail || isSyntheticRutEmail(resolvedEmail)) {
-        setError(
-          'Esta cuenta no tiene un correo real registrado. Entra con tu RUT y cámbialo en Mi perfil.'
-        );
-        setResetting(false);
-        return;
-      }
-
-      const redirectTo = `${window.location.origin}/reset-password`;
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(resolvedEmail, {
-        redirectTo,
-      });
-
-      if (resetError) {
-        setError(resetError.message);
-      } else {
-        setSuccessMsg('Se envió un enlace de recuperación a tu correo electrónico.');
-      }
-    } finally {
-      setResetting(false);
-    }
-  }
-
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
     setError('');
-    setSuccessMsg('');
+    setInfoMsg('');
+    setPendingConfirmationEmail('');
 
-    if (!password) {
-      setError('La contraseña es obligatoria.');
+    const rawId = identifier.trim();
+    if (!rawId || !password) {
+      setError('Ingresa tu RUT o correo electrónico y tu contraseña.');
       return;
     }
 
     setLoading(true);
 
     try {
-      if (authMode === 'login') {
-        const resolvedEmail = await resolveLoginEmail(identifier);
-        if (!resolvedEmail) {
-          setError('Ingresa tu RUT o correo electrónico.');
-          setLoading(false);
-          return;
+      const resolvedEmail = await resolveAuthEmail(rawId);
+      const { data, error: signInError } = await supabase.auth.signInWithPassword({
+        email: resolvedEmail,
+        password,
+      });
+
+      if (signInError || !data.user) {
+        if (signInError?.message?.toLowerCase().includes('email not confirmed')) {
+          setPendingConfirmationEmail(resolvedEmail);
+          setError('Tu correo aún no ha sido confirmado. Revisa tu bandeja o reenvía el enlace.');
+        } else {
+          setError('RUT/correo o contraseña incorrectos.');
         }
+        setLoading(false);
+        return;
+      }
 
-        const { error: signInError } = await supabase.auth.signInWithPassword({
-          email: resolvedEmail,
-          password,
-        });
+      const { data: profileData, error: profileError } = await supabase
+        .from('profiles')
+        .select('role, organization_id')
+        .eq('id', data.user.id)
+        .maybeSingle();
 
-        if (signInError) {
+      if (profileError) {
+        await supabase.auth.signOut();
+        setError(`No se pudo verificar el perfil: ${profileError.message}`);
+        setLoading(false);
+        return;
+      }
+
+      if (profileData?.organization_id) {
+        const userIsAdmin = isAdminRole(profileData.role);
+
+        if (entryType === 'admin' && !userIsAdmin) {
+          await supabase.auth.signOut();
           setError(
-            signInError.message === 'Invalid login credentials'
-              ? 'RUT/correo o contraseña incorrectos.'
-              : signInError.message
+            'Esta cuenta no tiene una cuenta de Administrador (está registrada como Operario). Selecciona "Operario (Equipo)" para ingresar.'
           );
           setLoading(false);
           return;
         }
 
-        window.localStorage.setItem('dstock_entry_type', entryType);
-        window.location.href = '/';
-        return;
-      }
-
-      if (!fullName.trim()) {
-        setError('El nombre completo es obligatorio.');
-        setLoading(false);
-        return;
-      }
-
-      const passwordError = validateStrongPassword(password);
-      if (passwordError) {
-        setError(passwordError);
-        setLoading(false);
-        return;
-      }
-
-      if (password !== confirmPassword) {
-        setError('Las contraseñas no coinciden.');
-        setLoading(false);
-        return;
-      }
-
-      const cleanEmail = email.trim().toLowerCase();
-      const rawRut = rut.trim();
-      let formattedRut: string | null = null;
-
-      if (rawRut) {
-        if (!isValidRut(rawRut)) {
-          setError('El RUT ingresado no es válido (revisa el dígito verificador).');
+        if (entryType === 'user' && userIsAdmin) {
+          await supabase.auth.signOut();
+          setError(
+            'Esta cuenta no es de Operario (es de Administrador). Selecciona "Administrador (Empresa)" para ingresar.'
+          );
           setLoading(false);
           return;
         }
-        formattedRut = formatRut(rawRut);
       }
 
-      if (!cleanEmail && !formattedRut) {
-        setError('Ingresa al menos tu correo electrónico o tu RUT.');
-        setLoading(false);
+      try {
+        window.localStorage.setItem(ENTRY_TYPE_STORAGE_KEY, entryType);
+      } catch {
         return;
       }
 
-      const authEmail =
-        cleanEmail || `${cleanRut(formattedRut || '').toLowerCase()}@rut.dstock.local`;
+      window.location.href = '/';
+    } catch {
+      setError('Error inesperado al iniciar sesión.');
+      setLoading(false);
+    }
+  }
 
-      const { data: signUpData, error: signUpError } = await supabase.auth.signUp({
+  async function handleSignup(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setInfoMsg('');
+    setPendingConfirmationEmail('');
+
+    const cleanName = fullName.trim();
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanRutValue = cleanRut(rut);
+
+    if (!cleanName) {
+      setError('El nombre completo es obligatorio.');
+      return;
+    }
+
+    if (cleanRutValue && !isValidRut(cleanRutValue)) {
+      setError('El RUT ingresado no es válido.');
+      return;
+    }
+
+    const passwordError = validateStrongPassword(password);
+    if (passwordError) {
+      setError(passwordError);
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+
+    const authEmail = cleanEmail || `${cleanRutValue.toLowerCase()}@rut.dstock.local`;
+    if (!authEmail.includes('@')) {
+      setError('Ingresa un correo electrónico o un RUT válido.');
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      const assignedRole = entryType === 'admin' ? 'admin' : 'operator';
+
+      const { data, error: signUpError } = await supabase.auth.signUp({
         email: authEmail,
         password,
         options: {
+          emailRedirectTo: `${window.location.origin}/login`,
           data: {
-            full_name: fullName.trim(),
-            rut: formattedRut,
+            full_name: cleanName,
+            role: assignedRole,
+            rut: cleanRutValue ? formatRut(cleanRutValue) : null,
             phone: phone.trim() || null,
             address: address.trim() || null,
             birth_date: birthDate.trim() || null,
-            entry_type: entryType,
           },
         },
       });
 
       if (signUpError) {
-        setError(signUpError.message);
+        const lower = signUpError.message.toLowerCase();
+        if (lower.includes('already registered') || lower.includes('exists')) {
+          setError('Ya existe una cuenta registrada con ese correo electrónico.');
+        } else {
+          setError(signUpError.message);
+        }
         setLoading(false);
         return;
       }
 
-      const createdUserId = signUpData.user?.id;
-      if (createdUserId && signUpData.session) {
-        await supabase.rpc('update_own_profile', {
-          p_full_name: fullName.trim(),
-          p_phone: phone.trim() || null,
-          p_address: address.trim() || null,
-          p_birth_date: birthDate.trim() || null,
-        });
-        if (formattedRut) {
-          await supabase.from('profiles').update({ rut: formattedRut }).eq('id', createdUserId);
+      if (data.user && data.session) {
+        await supabase.from('profiles').upsert(
+          {
+            id: data.user.id,
+            full_name: cleanName,
+            role: assignedRole,
+            rut: cleanRutValue ? formatRut(cleanRutValue) : null,
+            phone: phone.trim() || null,
+            address: address.trim() || null,
+            birth_date: birthDate.trim() || null,
+          },
+          { onConflict: 'id' }
+        );
+
+        try {
+          window.localStorage.setItem(ENTRY_TYPE_STORAGE_KEY, entryType);
+        } catch {
+          return;
         }
-      }
 
-      window.localStorage.setItem('dstock_entry_type', entryType);
-
-      if (signUpData.session) {
         window.location.href = '/';
         return;
       }
 
-      if (!cleanEmail && formattedRut) {
-        const { error: autoLoginError } = await supabase.auth.signInWithPassword({
-          email: authEmail,
-          password,
-        });
-        if (!autoLoginError) {
-          window.location.href = '/';
-          return;
-        }
-      }
-
-      setSuccessMsg(
-        cleanEmail
-          ? 'Cuenta creada. Revisa tu correo para confirmar o inicia sesión si ya está activa.'
-          : 'Cuenta creada. Ya puedes iniciar sesión con tu RUT y contraseña.'
+      setPendingConfirmationEmail(authEmail);
+      setInfoMsg(
+        `Cuenta creada. Revisa ${authEmail} para confirmar tu correo y luego inicia sesión.`
       );
-      setAuthMode('login');
-      setIdentifier(cleanEmail || formattedRut || '');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ocurrió un error inesperado.');
+      setMode('login');
+      setIdentifier(cleanEmail || formatRut(cleanRutValue));
+      setPassword('');
+      setConfirmPassword('');
+    } catch {
+      setError('No se pudo completar el registro.');
     } finally {
       setLoading(false);
     }
   }
 
-  const registerChecklist = [
-    { label: 'Nombre completo ingresado', ok: fullName.trim().length > 0 },
-    ...getPasswordChecks(password, confirmPassword),
-  ];
+  async function handleResendConfirmation() {
+    if (!pendingConfirmationEmail) return;
+    setResendingEmail(true);
+    setError('');
+    setInfoMsg('');
+
+    const { error: resendError } = await supabase.auth.resend({
+      type: 'signup',
+      email: pendingConfirmationEmail,
+      options: {
+        emailRedirectTo: `${window.location.origin}/login`,
+      },
+    });
+
+    if (resendError) {
+      setError(resendError.message);
+    } else {
+      setInfoMsg(`Correo de confirmación reenviado a ${pendingConfirmationEmail}.`);
+    }
+    setResendingEmail(false);
+  }
+
+  async function handleSendResetEmail(e: React.FormEvent) {
+    e.preventDefault();
+    setError('');
+    setResetSentMsg('');
+
+    const raw = resetIdentifier.trim();
+    if (!raw) return;
+
+    setSendingReset(true);
+    const resolved = await resolveAuthEmail(raw);
+
+    if (!resolved || resolved.endsWith('@rut.dstock.local')) {
+      setError('Ingresa el correo electrónico asociado a tu cuenta para recuperar la clave.');
+      setSendingReset(false);
+      return;
+    }
+
+    const { error: resetError } = await supabase.auth.resetPasswordForEmail(resolved, {
+      redirectTo: `${window.location.origin}/reset-password`,
+    });
+
+    if (resetError) {
+      setError(resetError.message);
+    } else {
+      setResetSentMsg(`Enviamos un enlace de recuperación a ${resolved}.`);
+    }
+    setSendingReset(false);
+  }
+
+  const passwordChecks = getPasswordChecks(password, confirmPassword);
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6">
-      <div className="w-full max-w-md bg-slate-900/95 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
-        <div className="text-center space-y-2">
+    <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-5">
+        <div className="space-y-1 text-center">
           <img
             src="/brand/dstock-logo.png"
             alt="DStock"
-            className="h-12 w-auto mx-auto object-contain"
+            className="h-12 w-auto mx-auto object-contain mb-2"
           />
           <p className="text-sm text-slate-400">Control de inventario multi-bodega</p>
         </div>
@@ -314,160 +405,182 @@ export default function LoginPage() {
           <button
             type="button"
             onClick={() => {
-              setAuthMode('login');
+              setMode('login');
               setError('');
-              setSuccessMsg('');
+              setInfoMsg('');
             }}
-            className={`flex items-center justify-center gap-2 py-2 rounded-lg text-sm font-semibold transition cursor-pointer ${
-              authMode === 'login'
+            className={`py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              mode === 'login'
                 ? 'bg-emerald-500 text-slate-950'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <LogIn className="w-4 h-4" />
             Iniciar sesión
           </button>
           <button
             type="button"
             onClick={() => {
-              setAuthMode('register');
+              setMode('signup');
               setError('');
-              setSuccessMsg('');
+              setInfoMsg('');
             }}
-            className={`flex items-center justify-center gap-2 py-2 rounded-lg text-sm font-semibold transition cursor-pointer ${
-              authMode === 'register'
+            className={`py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+              mode === 'signup'
                 ? 'bg-emerald-500 text-slate-950'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <UserPlus className="w-4 h-4" />
             Crear cuenta
           </button>
         </div>
 
-        <div className="space-y-2">
-          <p className="text-xs text-slate-400 font-medium">
-            {authMode === 'login' ? '¿Cómo quieres entrar?' : '¿Cuál será tu función?'}
+        <div className="space-y-1.5">
+          <p className="text-xs text-slate-400">
+            {mode === 'login' ? '¿Cómo quieres entrar?' : 'Tipo de cuenta'}
           </p>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={() => setEntryType('company')}
-              className={`flex flex-col items-center gap-1 p-3 rounded-xl border text-xs font-semibold transition cursor-pointer ${
-                entryType === 'company'
+              onClick={() => selectEntryType('admin')}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                entryType === 'admin'
                   ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
                   : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
               }`}
             >
-              <Building2 className="w-4 h-4" />
-              <span>Administrador (Empresa)</span>
+              <Building2 className="w-4 h-4 shrink-0" />
+              Administrador (Empresa)
             </button>
             <button
               type="button"
-              onClick={() => setEntryType('user')}
-              className={`flex flex-col items-center gap-1 p-3 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+              onClick={() => selectEntryType('user')}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-semibold border transition cursor-pointer ${
                 entryType === 'user'
                   ? 'bg-sky-500/15 border-sky-500/50 text-sky-300'
                   : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
               }`}
             >
-              <User className="w-4 h-4" />
-              <span>Operario (Equipo)</span>
+              <UserCheck className="w-4 h-4 shrink-0" />
+              Operario (Equipo)
             </button>
           </div>
-          {entryType === 'user' && (
-            <p className="text-[11px] text-sky-300/90">
-              Como Operario, al terminar el siguiente paso será vincularte con el código del administrador.
-            </p>
-          )}
         </div>
 
         {error && (
-          <div className="flex items-start gap-2 bg-red-500/10 border border-red-500/30 text-red-400 text-sm p-3 rounded-lg">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
+          <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm p-3 rounded-lg">
+            {error}
           </div>
         )}
 
-        {successMsg && (
-          <div className="flex items-start gap-2 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-sm p-3 rounded-lg">
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{successMsg}</span>
+        {infoMsg && (
+          <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm p-3 rounded-lg">
+            {infoMsg}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-3.5">
-          {authMode === 'login' ? (
-            <>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">
-                  RUT o Correo electrónico
-                </label>
+        {pendingConfirmationEmail && (
+          <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 text-xs text-slate-300 min-w-0">
+              <MailCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="truncate">{pendingConfirmationEmail}</span>
+            </div>
+            <button
+              type="button"
+              onClick={handleResendConfirmation}
+              disabled={resendingEmail}
+              className="text-xs font-semibold text-emerald-400 hover:text-emerald-300 whitespace-nowrap cursor-pointer disabled:opacity-50"
+            >
+              {resendingEmail ? 'Enviando...' : 'Reenviar'}
+            </button>
+          </div>
+        )}
+
+        {mode === 'login' ? (
+          <form onSubmit={handleLogin} className="space-y-4">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">
+                RUT o Correo electrónico
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Ej: 12.345.678-5 o correo@empresa.cl"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Contraseña</label>
+              <div className="relative">
                 <input
-                  type="text"
+                  type={showPassword ? 'text' : 'password'}
                   required
-                  placeholder="Ej: 12.345.678-5 o correo@empresa.cl"
-                  value={identifier}
-                  onChange={(e) => setIdentifier(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                  placeholder="Tu contraseña"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 pr-10 text-sm focus:outline-none focus:border-emerald-500"
                 />
-              </div>
-
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Contraseña</label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    placeholder="Tu contraseña"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 pr-10 text-sm focus:outline-none focus:border-emerald-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
-                    title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex justify-end">
                 <button
                   type="button"
-                  disabled={resetting}
-                  onClick={handleResetPassword}
-                  className="text-xs text-sky-400 hover:text-sky-300 transition cursor-pointer disabled:opacity-50"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                  title={showPassword ? 'Ocultar' : 'Mostrar'}
                 >
-                  {resetting ? 'Enviando enlace...' : '¿Olvidaste tu contraseña? Recuperar'}
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
-            </>
-          ) : (
-            <>
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Nombre completo</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="Ej: Juan Pérez"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-                />
-              </div>
+            </div>
 
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => {
+                  setResetIdentifier(identifier);
+                  setResetSentMsg('');
+                  setError('');
+                  setShowResetModal(true);
+                }}
+                className="text-xs text-sky-400 hover:text-sky-300 cursor-pointer"
+              >
+                ¿Olvidaste tu contraseña? Recuperar
+              </button>
+            </div>
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-3 rounded-lg transition cursor-pointer"
+            >
+              {loading ? 'Ingresando...' : 'Entrar a DStock'}
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleSignup} className="space-y-3">
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Nombre completo</label>
+              <input
+                type="text"
+                required
+                placeholder="Ej: Juan Pérez"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">RUT (opcional)</label>
+                <label className="block text-xs text-slate-400 mb-1">
+                  RUT (opcional si usas correo)
+                </label>
                 <input
                   type="text"
                   placeholder="12.345.678-5"
                   value={rut}
-                  onChange={(e) => setRut(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                  onChange={(e) => setRut(formatRut(e.target.value))}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
@@ -475,111 +588,159 @@ export default function LoginPage() {
                 <label className="block text-xs text-slate-400 mb-1">Correo electrónico</label>
                 <input
                   type="email"
-                  placeholder="tu@correo.com"
+                  required={!cleanRut(rut)}
+                  placeholder="correo@empresa.cl"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                 />
               </div>
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Teléfono</label>
-                  <input
-                    type="tel"
-                    placeholder="+56 9 1234 5678"
-                    value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">Fecha de nacimiento</label>
-                  <input
-                    type="date"
-                    value={birthDate}
-                    onChange={(e) => setBirthDate(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-              </div>
-
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Dirección</label>
+                <label className="block text-xs text-slate-400 mb-1">Teléfono (opcional)</label>
                 <input
-                  type="text"
-                  placeholder="Calle, número, comuna"
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                  type="tel"
+                  placeholder="+56 9 1234 5678"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                 />
               </div>
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Contraseña</label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    required
-                    placeholder="Mínimo 8 caracteres"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 pr-10 text-sm focus:outline-none focus:border-emerald-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
-                    title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                  >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Fecha nacimiento (opcional)
+                </label>
+                <input
+                  type="date"
+                  value={birthDate}
+                  onChange={(e) => setBirthDate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                />
               </div>
+            </div>
 
-              <div>
-                <label className="block text-xs text-slate-400 mb-1">Confirmar contraseña</label>
-                <div className="relative">
-                  <input
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    required
-                    placeholder="Repite tu contraseña"
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 pr-10 text-sm focus:outline-none focus:border-emerald-500"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword((prev) => !prev)}
-                    className="text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
-                    title={showConfirmPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                  >
-                    {showConfirmPassword ? (
-                      <EyeOff className="w-4 h-4" />
-                    ) : (
-                      <Eye className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Dirección (opcional)</label>
+              <input
+                type="text"
+                placeholder="Calle, número, comuna"
+                value={address}
+                onChange={(e) => setAddress(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Contraseña</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  placeholder="Mínimo 8 caracteres"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 pr-10 text-sm focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                  title={showPassword ? 'Ocultar' : 'Mostrar'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
               </div>
+            </div>
 
-              <PasswordChecklist items={registerChecklist} />
-            </>
-          )}
+            <div>
+              <label className="block text-xs text-slate-400 mb-1">Confirmar contraseña</label>
+              <div className="relative">
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  required
+                  placeholder="Repite la contraseña"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2 pr-10 text-sm focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  className="text-slate-400 hover:text-slate-200 absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer"
+                  title={showConfirmPassword ? 'Ocultar' : 'Mostrar'}
+                >
+                  {showConfirmPassword ? (
+                    <EyeOff className="w-4 h-4" />
+                  ) : (
+                    <Eye className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2.5 rounded-lg transition cursor-pointer"
-          >
-            {loading
-              ? 'Procesando...'
-              : authMode === 'login'
-              ? 'Entrar a DStock'
-              : 'Crear cuenta'}
-          </button>
-        </form>
+            <PasswordChecklist items={passwordChecks} />
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-3 rounded-lg transition cursor-pointer"
+            >
+              {loading ? 'Creando cuenta...' : 'Crear cuenta'}
+            </button>
+          </form>
+        )}
       </div>
+
+      {showResetModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-semibold">Recuperar contraseña</h2>
+              <button
+                type="button"
+                onClick={() => setShowResetModal(false)}
+                className="text-xs text-slate-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Volver
+              </button>
+            </div>
+
+            {resetSentMsg && (
+              <div className="bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm p-3 rounded-lg">
+                {resetSentMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleSendResetEmail} className="space-y-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Correo electrónico de tu cuenta
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="correo@empresa.cl"
+                  value={resetIdentifier}
+                  onChange={(e) => setResetIdentifier(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={sendingReset}
+                className="w-full bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2.5 rounded-lg transition cursor-pointer"
+              >
+                {sendingReset ? 'Enviando enlace...' : 'Enviar enlace de recuperación'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
     </main>
   );
 }
