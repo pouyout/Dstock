@@ -4,6 +4,45 @@ import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { Eye, EyeOff, Check, X, LogIn, UserPlus } from 'lucide-react';
 
+function normalizeRut(raw: string): string {
+  return raw.replace(/[^0-9kK]/g, '').toUpperCase();
+}
+
+function formatRut(raw: string): string {
+  const clean = normalizeRut(raw);
+  if (clean.length < 2) return clean;
+  const body = clean.slice(0, -1);
+  const dv = clean.slice(-1);
+  const bodyFormatted = body.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return `${bodyFormatted}-${dv}`;
+}
+
+function isValidChileanRut(raw: string): boolean {
+  const clean = normalizeRut(raw);
+  if (!/^[0-9]{7,8}[0-9K]$/.test(clean)) return false;
+
+  const body = clean.slice(0, -1);
+  const dv = clean.slice(-1);
+
+  let sum = 0;
+  let multiplier = 2;
+
+  for (let i = body.length - 1; i >= 0; i--) {
+    sum += Number(body[i]) * multiplier;
+    multiplier = multiplier === 7 ? 2 : multiplier + 1;
+  }
+
+  const remainder = 11 - (sum % 11);
+  const expectedDv =
+    remainder === 11 ? '0' : remainder === 10 ? 'K' : String(remainder);
+
+  return dv === expectedDv;
+}
+
+function isEmailLike(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+}
+
 function hasSequentialChars(value: string, minRun = 4): boolean {
   const lower = value.toLowerCase();
   let asc = 1;
@@ -40,6 +79,8 @@ function hasSequentialChars(value: string, minRun = 4): boolean {
 export default function LoginPage() {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [fullName, setFullName] = useState('');
+  const [rut, setRut] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -65,6 +106,14 @@ export default function LoginPage() {
     passwordsMatch;
 
   function validateBeforeRegister(): boolean {
+    if (!isValidChileanRut(rut)) {
+      setError('El RUT ingresado no es válido (verifica el dígito verificador).');
+      return false;
+    }
+    if (!isEmailLike(email)) {
+      setError('Ingresa un correo electrónico válido.');
+      return false;
+    }
     if (!hasMinLength) {
       setError('La contraseña debe tener al menos 8 caracteres.');
       return false;
@@ -96,19 +145,41 @@ export default function LoginPage() {
     return true;
   }
 
+  async function resolveLoginEmail(rawIdentifier: string): Promise<string | null> {
+    const trimmed = rawIdentifier.trim();
+    if (isEmailLike(trimmed)) {
+      return trimmed.toLowerCase();
+    }
+
+    if (!isValidChileanRut(trimmed)) {
+      setError('Ingresa un correo válido o un RUT chileno válido (ej: 12.345.678-5).');
+      return null;
+    }
+
+    const cleanRut = normalizeRut(trimmed);
+    const { data, error: rpcError } = await supabase.rpc('get_email_by_rut', {
+      p_rut: cleanRut,
+    });
+
+    if (rpcError || !data) {
+      setError('No encontramos una cuenta asociada a ese RUT.');
+      return null;
+    }
+
+    return String(data).trim().toLowerCase();
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError('');
     setSuccessMsg('');
 
-    const cleanEmail = email.trim().toLowerCase();
-    if (!cleanEmail) {
-      setError('Ingresa un correo electrónico válido.');
-      return;
-    }
-
     if (mode === 'register') {
       if (!validateBeforeRegister()) return;
+
+      const cleanEmail = email.trim().toLowerCase();
+      const formattedRut = formatRut(rut);
+      const normalizedRut = normalizeRut(rut);
 
       setLoading(true);
       const { data, error: signUpError } = await supabase.auth.signUp({
@@ -117,6 +188,8 @@ export default function LoginPage() {
         options: {
           data: {
             full_name: fullName.trim() || undefined,
+            rut: normalizedRut,
+            rut_formatted: formattedRut,
           },
         },
       });
@@ -127,21 +200,34 @@ export default function LoginPage() {
         return;
       }
 
+      if (data.user) {
+        await supabase
+          .from('profiles')
+          .update({ rut: normalizedRut })
+          .eq('id', data.user.id);
+      }
+
       if (data.session) {
         window.location.href = '/';
         return;
       }
 
       setSuccessMsg(
-        'Cuenta creada. Si tu proyecto exige confirmación de correo, revisa tu bandeja de entrada (o desactiva "Confirm email" en Supabase).'
+        'Cuenta creada. Si tu proyecto exige confirmación de correo, revisa tu bandeja de entrada.'
       );
       setLoading(false);
       return;
     }
 
     setLoading(true);
+    const resolvedEmail = await resolveLoginEmail(identifier);
+    if (!resolvedEmail) {
+      setLoading(false);
+      return;
+    }
+
     const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: cleanEmail,
+      email: resolvedEmail,
       password,
     });
 
@@ -154,9 +240,18 @@ export default function LoginPage() {
     window.location.href = '/';
   }
 
+  const identifierHasAt = identifier.includes('@');
+  const identifierLooksInvalidRut =
+    identifier.trim().length > 0 &&
+    !identifierHasAt &&
+    normalizeRut(identifier).length >= 7 &&
+    !isValidChileanRut(identifier);
+
+  const registerRutInvalid =
+    rut.trim().length >= 7 && !isValidChileanRut(rut);
+
   return (
     <main className="relative min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6 overflow-hidden">
-      {/* Foto de fondo de la operaria DStock */}
       <img
         src="/brand/login-bg-rf.jpeg"
         alt=""
@@ -164,13 +259,11 @@ export default function LoginPage() {
         className="fixed inset-0 w-full h-full object-cover object-top z-0 pointer-events-none"
       />
 
-      {/* Capa oscura para mantener legible el formulario */}
       <div
         className="fixed inset-0 bg-slate-950/75 backdrop-blur-[2px] z-10 pointer-events-none"
         aria-hidden="true"
       />
 
-      {/* Tarjeta de login */}
       <div className="relative z-20 bg-slate-900/85 backdrop-blur-md border border-slate-700/70 rounded-2xl w-full max-w-md p-6 sm:p-8 space-y-6 shadow-2xl">
         <div className="text-center space-y-2">
           <img
@@ -183,7 +276,7 @@ export default function LoginPage() {
           </p>
           <p className="text-sm text-slate-300">
             {mode === 'login'
-              ? 'Inicia sesión para gestionar tu inventario'
+              ? 'Inicia sesión con tu RUT o correo electrónico'
               : 'Crea tu cuenta para vincularte a una empresa'}
           </p>
         </div>
@@ -236,35 +329,89 @@ export default function LoginPage() {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {mode === 'register' && (
+          {mode === 'login' ? (
             <div className="space-y-1">
               <label className="block text-xs text-slate-300">
-                Nombre completo (opcional)
+                RUT o correo electrónico
               </label>
               <input
                 type="text"
-                placeholder="Ej: Juan Pérez"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                className="w-full bg-slate-950/80 border border-slate-700 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                required
+                autoComplete="username"
+                placeholder="12.345.678-5 o tu@correo.com"
+                value={identifier}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val.includes('@') && /^[0-9kK.\-\s]+$/.test(val)) {
+                    setIdentifier(formatRut(val));
+                  } else {
+                    setIdentifier(val);
+                  }
+                }}
+                className={`w-full bg-slate-950/80 border rounded-lg px-3 py-2.5 text-sm focus:outline-none ${
+                  identifierLooksInvalidRut
+                    ? 'border-red-500/70 focus:border-red-500'
+                    : 'border-slate-700 focus:border-emerald-500'
+                }`}
               />
+              {identifierLooksInvalidRut && (
+                <p className="text-xs text-red-400">
+                  RUT no válido: revisa el número o dígito verificador.
+                </p>
+              )}
             </div>
-          )}
+          ) : (
+            <>
+              <div className="space-y-1">
+                <label className="block text-xs text-slate-300">
+                  Nombre completo (opcional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ej: Juan Pérez"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  className="w-full bg-slate-950/80 border border-slate-700 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
 
-          <div className="space-y-1">
-            <label className="block text-xs text-slate-300">
-              Correo electrónico
-            </label>
-            <input
-              type="email"
-              required
-              autoComplete="email"
-              placeholder="tu@correo.com"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-slate-950/80 border border-slate-700 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
-            />
-          </div>
+              <div className="space-y-1">
+                <label className="block text-xs text-slate-300">RUT</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="12.345.678-5"
+                  value={rut}
+                  onChange={(e) => setRut(formatRut(e.target.value))}
+                  className={`w-full bg-slate-950/80 border rounded-lg px-3 py-2.5 text-sm focus:outline-none ${
+                    registerRutInvalid
+                      ? 'border-red-500/70 focus:border-red-500'
+                      : 'border-slate-700 focus:border-emerald-500'
+                  }`}
+                />
+                {registerRutInvalid && (
+                  <p className="text-xs text-red-400">
+                    El RUT no es válido según módulo 11.
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs text-slate-300">
+                  Correo electrónico
+                </label>
+                <input
+                  type="email"
+                  required
+                  autoComplete="email"
+                  placeholder="tu@correo.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full bg-slate-950/80 border border-slate-700 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            </>
+          )}
 
           <div className="space-y-1">
             <label className="block text-xs text-slate-300">Contraseña</label>
@@ -336,6 +483,7 @@ export default function LoginPage() {
 
               <ul className="text-xs space-y-1 pt-1">
                 {[
+                  { ok: isValidChileanRut(rut), label: 'RUT chileno válido' },
                   { ok: hasMinLength, label: 'Mínimo 8 caracteres' },
                   { ok: hasUppercase, label: 'Al menos una letra mayúscula' },
                   { ok: hasNumber, label: 'Al menos un número' },
