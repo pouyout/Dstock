@@ -1565,9 +1565,9 @@ export default function HomePage() {
                 className="h-10 w-auto object-contain shrink-0"
               />
             </div>
-            <div className="text-sm text-slate-400 flex flex-wrap items-center gap-2 mt-2">
-              <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span className="font-medium text-slate-200">
+            <div className="text-sm text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1 mt-2">
+              <span className="inline-flex items-center gap-1.5 font-medium text-slate-200 whitespace-nowrap">
+                <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 {profile.org_name || 'Mi Empresa'}
               </span>
               {isAdmin && (
@@ -1583,13 +1583,15 @@ export default function HomePage() {
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
               )}
-              <span>·</span>
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-emerald-300">
+              <span className="text-slate-600">·</span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-emerald-300 whitespace-nowrap">
                 <ShieldCheck className="w-3.5 h-3.5" />
                 {roleLabel}
               </span>
-              <span>·</span>
-              <span>{profile.full_name || userEmail || 'Usuario'}</span>
+              <span className="text-slate-600">·</span>
+              <span className="whitespace-nowrap">
+                {profile.full_name || userEmail || 'Usuario'}
+              </span>
             </div>
           </div>
 
@@ -1681,7 +1683,7 @@ export default function HomePage() {
             </div>
 
             <form onSubmit={handleCreateProduct} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-9 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <input
                   ref={skuInputRef}
                   type="text"
@@ -1725,7 +1727,7 @@ export default function HomePage() {
                   placeholder="Nombre del producto"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm lg:col-span-2 focus:outline-none focus:border-emerald-500"
+                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-2 focus:outline-none focus:border-emerald-500"
                 />
                 <input
                   type="number"
@@ -1761,22 +1763,24 @@ export default function HomePage() {
                   onChange={(e) => setInitialStock(e.target.value)}
                   className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
                 />
-                <select
-                  value={createUnit}
-                  onChange={(e) => setCreateUnit(e.target.value as 'un.' | 'pallet')}
-                  title="Unidad de medida del stock inicial"
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                >
-                  <option value="un.">Unidades</option>
-                  <option value="pallet">Pallets</option>
-                </select>
-                <button
-                  type="submit"
-                  disabled={saving}
-                  className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg transition cursor-pointer"
-                >
-                  {saving ? 'Guardando...' : 'Agregar'}
-                </button>
+                <div className="flex gap-2">
+                  <select
+                    value={createUnit}
+                    onChange={(e) => setCreateUnit(e.target.value as 'un.' | 'pallet')}
+                    title="Unidad de medida del stock inicial"
+                    className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                  >
+                    <option value="un.">Unidades</option>
+                    <option value="pallet">Pallets</option>
+                  </select>
+                  <button
+                    type="submit"
+                    disabled={saving}
+                    className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-5 py-2 rounded-lg transition cursor-pointer shrink-0"
+                  >
+                    {saving ? 'Guardando...' : 'Agregar'}
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
@@ -1884,7 +1888,7 @@ export default function HomePage() {
 
           <form
             onSubmit={handleRegisterMovement}
-            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-9 gap-3"
+            className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3"
           >
             <select
               required
@@ -1906,7 +1910,7 @@ export default function HomePage() {
                   );
                 }
               }}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm lg:col-span-2 focus:outline-none focus:border-emerald-500"
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-2 focus:outline-none focus:border-emerald-500"
             >
               <option value="">Selecciona un producto...</option>
               {activeProducts.map((p) => {
@@ -1955,10 +1959,10 @@ export default function HomePage() {
               required
               placeholder={
                 moveType === 'AJUSTE'
-                  ? 'Nueva cant. del lote'
+                  ? 'Nueva cant.'
                   : moveType === 'ENTRADA'
-                  ? 'Cantidad a sumar'
-                  : 'Cantidad a restar'
+                  ? 'Cant. a sumar'
+                  : 'Cant. a restar'
               }
               value={moveQty}
               onChange={(e) => setMoveQty(e.target.value)}
@@ -2000,24 +2004,26 @@ export default function HomePage() {
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
             />
 
-            <button
-              type="submit"
-              disabled={moving || !moveProductId}
-              className={`bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg transition cursor-pointer ${
-                moveType === 'AJUSTE' && moveUnit === 'pallet' ? '' : 'lg:col-span-2'
-              }`}
-            >
-              {moving ? 'Aplicando...' : 'Aplicar'}
-            </button>
-
             <input
               type="text"
               required
               placeholder={`Detalle obligatorio para ${moveReason} (ej: Boleta #102)`}
               value={moveNote}
               onChange={(e) => setMoveNote(e.target.value)}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-9 focus:outline-none focus:border-emerald-500"
+              className={`bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500 ${
+                moveType === 'AJUSTE' && moveUnit === 'pallet'
+                  ? 'sm:col-span-2 lg:col-span-3'
+                  : 'sm:col-span-2 lg:col-span-4'
+              }`}
             />
+
+            <button
+              type="submit"
+              disabled={moving || !moveProductId}
+              className="bg-sky-500 hover:bg-sky-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2 rounded-lg transition cursor-pointer"
+            >
+              {moving ? 'Aplicando...' : 'Aplicar'}
+            </button>
           </form>
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
