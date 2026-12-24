@@ -129,6 +129,60 @@ function cleanRut(value: string): string {
   return value.replace(/[^0-9kK]/g, '').toUpperCase();
 }
 
+function hasSequentialRun(value: string, minRun = 3): boolean {
+  const s = value.toLowerCase();
+  if (s.length < minRun) return false;
+
+  let asc = 1;
+  let desc = 1;
+
+  for (let i = 1; i < s.length; i += 1) {
+    const prev = s.charCodeAt(i - 1);
+    const curr = s.charCodeAt(i);
+    const bothAlpha = prev >= 97 && prev <= 122 && curr >= 97 && curr <= 122;
+    const bothDigit = prev >= 48 && prev <= 57 && curr >= 48 && curr <= 57;
+
+    if (bothAlpha || bothDigit) {
+      if (curr - prev === 1) {
+        asc += 1;
+        desc = 1;
+      } else if (prev - curr === 1) {
+        desc += 1;
+        asc = 1;
+      } else {
+        asc = 1;
+        desc = 1;
+      }
+
+      if (asc >= minRun || desc >= minRun) return true;
+    } else {
+      asc = 1;
+      desc = 1;
+    }
+  }
+
+  return false;
+}
+
+function validateStrongPassword(password: string): string | null {
+  if (password.length < 6) {
+    return 'La contraseña debe tener al menos 6 caracteres.';
+  }
+  if (!/[A-Z]/.test(password)) {
+    return 'La contraseña debe incluir al menos una letra mayúscula.';
+  }
+  if (!/[a-z]/.test(password)) {
+    return 'La contraseña debe incluir al menos una letra minúscula.';
+  }
+  if (!/[!@?&$#*]/.test(password)) {
+    return 'La contraseña debe incluir al menos uno de estos caracteres: ! @ ? & $ # *';
+  }
+  if (hasSequentialRun(password, 3)) {
+    return 'No uses números o letras seguidos (ejemplo: 1234, 4321, abcd, dcba).';
+  }
+  return null;
+}
+
 function formatRoleLabel(role: string | null | undefined) {
   const normalized = String(role || '').toLowerCase().trim();
   if (normalized === 'admin' || normalized === 'owner' || normalized === 'administrador') {
@@ -1162,8 +1216,9 @@ export default function HomePage() {
         setError('Ingresa tu contraseña actual para poder cambiarla.');
         return;
       }
-      if (profileNewPassword.length < 6) {
-        setError('La nueva contraseña debe tener al menos 6 caracteres.');
+      const strongError = validateStrongPassword(profileNewPassword);
+      if (strongError) {
+        setError(strongError);
         return;
       }
       if (profileNewPassword !== profileConfirmPassword) {
@@ -3259,7 +3314,7 @@ export default function HomePage() {
                       type={showNewPassword ? 'text' : 'password'}
                       value={profileNewPassword}
                       onChange={(e) => setProfileNewPassword(e.target.value)}
-                      placeholder="Mínimo 6 caracteres"
+                      placeholder="Mayúscula, minúscula y !@?&$#*"
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:border-emerald-500"
                     />
                     <button
@@ -3275,6 +3330,9 @@ export default function HomePage() {
                       )}
                     </button>
                   </div>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Mín. 6 caracteres, 1 mayúscula, 1 minúscula, 1 símbolo (!@?&$#*) y sin secuencias (1234, abcd).
+                  </p>
                 </div>
 
                 <div>
