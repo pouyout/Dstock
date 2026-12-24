@@ -1206,6 +1206,7 @@ export default function HomePage() {
     const currentCleanEmail = isSyntheticRutEmail(userEmail)
       ? ''
       : userEmail.trim().toLowerCase();
+    const currentAuthIsSynthetic = isSyntheticRutEmail(authEmailRaw);
 
     if (rawEmailInput && !isValidRealEmail(rawEmailInput)) {
       setError('Ingresa un correo electrónico real válido (o déjalo vacío si solo usas RUT).');
@@ -1213,7 +1214,9 @@ export default function HomePage() {
     }
 
     const wantsEmailChange =
-      Boolean(rawEmailInput) && rawEmailInput !== currentCleanEmail;
+      Boolean(rawEmailInput) &&
+      !currentAuthIsSynthetic &&
+      rawEmailInput !== currentCleanEmail;
 
     const wantsPasswordChange = Boolean(
       profileCurrentPassword || profileNewPassword || profileConfirmPassword
@@ -1276,20 +1279,24 @@ export default function HomePage() {
       }
     }
 
-    if (wantsEmailChange || wantsPasswordChange) {
-      const authPatch: { email?: string; password?: string } = {};
-      if (wantsEmailChange) authPatch.email = rawEmailInput;
-      if (wantsPasswordChange) authPatch.password = profileNewPassword;
+    const authPatch: { email?: string; password?: string } = {};
+    if (wantsEmailChange && isValidRealEmail(rawEmailInput)) {
+      authPatch.email = rawEmailInput;
+    }
+    if (wantsPasswordChange) {
+      authPatch.password = profileNewPassword;
+    }
 
+    if (Object.keys(authPatch).length > 0) {
       const { error: authError } = await supabase.auth.updateUser(authPatch);
       if (authError) {
         setError(`Datos guardados, pero no se pudo actualizar tu acceso: ${authError.message}`);
         setSavingProfile(false);
         return;
       }
-      if (wantsEmailChange) {
-        setUserEmail(rawEmailInput);
-        setAuthEmailRaw(rawEmailInput);
+      if (authPatch.email) {
+        setUserEmail(authPatch.email);
+        setAuthEmailRaw(authPatch.email);
       }
     }
 
@@ -1313,7 +1320,9 @@ export default function HomePage() {
     setShowProfileModal(false);
     setSavingProfile(false);
     setSuccessMsg(
-      wantsEmailChange
+      wantsEmailChange && currentAuthIsSynthetic
+        ? 'Perfil actualizado. Tu cuenta usa acceso por RUT; para vincular un correo real, consúltalo con soporte.'
+        : authPatch.email
         ? 'Perfil actualizado. Si cambiaste tu correo, revisa tu bandeja para confirmar.'
         : wantsPasswordChange
         ? 'Perfil y contraseña actualizados correctamente.'
@@ -1656,7 +1665,6 @@ export default function HomePage() {
     const validFab = isValidManufacturedDate(moveManufacturedDate)
       ? moveManufacturedDate
       : null;
-    const fabPart = validFab ? ` · Fab: ${formatDateDMY(validFab)}` : '';
     const detectedUnit: 'un.' | 'pallet' =
       moveUnit === 'pallet' || /pallet/i.test(cleanNote) ? 'pallet' : 'un.';
     const unitLabel = formatCatalogUnitLabel(qty, detectedUnit);
@@ -1740,6 +1748,7 @@ export default function HomePage() {
       }
     } else {
       const expPart = expValue ? ` · Venc: ${expDMY}` : '';
+      const fabPart = validFab ? ` · Fab: ${formatDateDMY(validFab)}` : '';
       const finalNote = `-${qty} ${unitLabel} · ${reasonTag} · ${cleanNote}${expPart}${fabPart}`;
       const { error: moveError } = await supabase.from('movements').insert({
         organization_id: profile.organization_id,
