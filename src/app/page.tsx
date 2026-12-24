@@ -131,6 +131,13 @@ function isSyntheticRutEmail(email: string | null | undefined): boolean {
   return Boolean(email && email.toLowerCase().endsWith('@rut.dstock.local'));
 }
 
+function isValidRealEmail(email: string): boolean {
+  return (
+    /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) &&
+    !isSyntheticRutEmail(email)
+  );
+}
+
 function cleanRut(value: string): string {
   return value.replace(/[^0-9kK]/g, '').toUpperCase();
 }
@@ -1195,11 +1202,18 @@ export default function HomePage() {
       return;
     }
 
-    const nextEmail = profileEmailInput.trim().toLowerCase();
+    const rawEmailInput = profileEmailInput.trim().toLowerCase();
+    const currentCleanEmail = isSyntheticRutEmail(userEmail)
+      ? ''
+      : userEmail.trim().toLowerCase();
+
+    if (rawEmailInput && !isValidRealEmail(rawEmailInput)) {
+      setError('Ingresa un correo electrónico real válido (o déjalo vacío si solo usas RUT).');
+      return;
+    }
+
     const wantsEmailChange =
-      Boolean(nextEmail) &&
-      !isSyntheticRutEmail(nextEmail) &&
-      nextEmail !== userEmail.toLowerCase();
+      Boolean(rawEmailInput) && rawEmailInput !== currentCleanEmail;
 
     const wantsPasswordChange = Boolean(
       profileCurrentPassword || profileNewPassword || profileConfirmPassword
@@ -1264,7 +1278,7 @@ export default function HomePage() {
 
     if (wantsEmailChange || wantsPasswordChange) {
       const authPatch: { email?: string; password?: string } = {};
-      if (wantsEmailChange) authPatch.email = nextEmail;
+      if (wantsEmailChange) authPatch.email = rawEmailInput;
       if (wantsPasswordChange) authPatch.password = profileNewPassword;
 
       const { error: authError } = await supabase.auth.updateUser(authPatch);
@@ -1274,8 +1288,8 @@ export default function HomePage() {
         return;
       }
       if (wantsEmailChange) {
-        setUserEmail(nextEmail);
-        setAuthEmailRaw(nextEmail);
+        setUserEmail(rawEmailInput);
+        setAuthEmailRaw(rawEmailInput);
       }
     }
 
