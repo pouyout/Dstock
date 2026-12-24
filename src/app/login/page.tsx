@@ -295,7 +295,6 @@ export default function LoginPage() {
 
   const registerChecklist = [
     { label: 'Nombre completo ingresado', ok: fullName.trim().length > 0 },
-    { label: 'RUT chileno válido', ok: rut.trim().length > 0 && isValidRut(rut) },
     ...getPasswordChecks(password, confirmPassword),
   ];
 
@@ -376,6 +375,11 @@ export default function LoginPage() {
               <span>Operario (Equipo)</span>
             </button>
           </div>
+          {entryType === 'user' && (
+            <p className="text-[11px] text-sky-300/90">
+              Como Operario, al terminar el siguiente paso será vincularte con el código del administrador.
+            </p>
+          )}
         </div>
 
         {error && (
