@@ -37,6 +37,7 @@ import {
   Download,
   Warehouse,
   Users,
+  UserCircle2,
 } from 'lucide-react';
 
 interface Product {
@@ -58,6 +59,10 @@ interface Profile {
   warehouse_id: string | null;
   full_name: string | null;
   role: string;
+  rut?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  birth_date?: string | null;
   org_name?: string;
 }
 
@@ -327,6 +332,15 @@ export default function HomePage() {
   const [removingMemberId, setRemovingMemberId] = useState('');
   const [updatingMemberId, setUpdatingMemberId] = useState('');
 
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [profileFullName, setProfileFullName] = useState('');
+  const [profilePhone, setProfilePhone] = useState('');
+  const [profileAddress, setProfileAddress] = useState('');
+  const [profileBirthDate, setProfileBirthDate] = useState('');
+  const [profileEmailInput, setProfileEmailInput] = useState('');
+  const [profileNewPassword, setProfileNewPassword] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+
   const [products, setProducts] = useState<Product[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
   const [batches, setBatches] = useState<InventoryBatchRow[]>([]);
@@ -552,7 +566,8 @@ export default function HomePage() {
         !showScanner &&
         !showNewWarehouseModal &&
         !editingWarehouse &&
-        !showTeamModal
+        !showTeamModal &&
+        !showProfileModal
     ),
     onScan: handleRfScan,
   });
@@ -922,7 +937,7 @@ export default function HomePage() {
 
         const { data: profileData, error: profileError } = await supabase
           .from('profiles')
-          .select('organization_id, warehouse_id, full_name, role')
+          .select('organization_id, warehouse_id, full_name, role, rut, phone, address, birth_date')
           .eq('id', user.id)
           .maybeSingle();
 
@@ -966,6 +981,11 @@ export default function HomePage() {
             org_name: orgName,
           });
           setOrgNameInput(orgName);
+          setProfileFullName(profileData.full_name || '');
+          setProfilePhone(profileData.phone || '');
+          setProfileAddress(profileData.address || '');
+          setProfileBirthDate(profileData.birth_date || '');
+          setProfileEmailInput(user.email || '');
 
           const list = (whList || []) as WarehouseItem[];
           setWarehouses(list);
@@ -1097,6 +1117,77 @@ export default function HomePage() {
       setSuccessMsg(`Nombre de bodega actualizado a "${cleanName}".`);
     }
     setSavingWarehouse(false);
+  }
+
+  async function handleSaveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!userId) return;
+    const cleanName = profileFullName.trim();
+    if (!cleanName) {
+      setError('El nombre completo es obligatorio.');
+      return;
+    }
+
+    setError('');
+    setSuccessMsg('');
+    setSavingProfile(true);
+
+    const { data, error: rpcError } = await supabase.rpc('update_own_profile', {
+      p_full_name: cleanName,
+      p_phone: profilePhone.trim() || null,
+      p_address: profileAddress.trim() || null,
+      p_birth_date: profileBirthDate.trim() || null,
+    });
+
+    if (rpcError || !data?.ok) {
+      setError(rpcError?.message || data?.error || 'No se pudo actualizar tu perfil.');
+      setSavingProfile(false);
+      return;
+    }
+
+    const nextEmail = profileEmailInput.trim().toLowerCase();
+    const emailChanged = nextEmail && nextEmail !== userEmail.toLowerCase();
+    const passwordChanged = profileNewPassword.length >= 6;
+
+    if (profileNewPassword && profileNewPassword.length < 6) {
+      setError('La nueva contraseña debe tener al menos 6 caracteres.');
+      setSavingProfile(false);
+      return;
+    }
+
+    if (emailChanged || passwordChanged) {
+      const authPatch: { email?: string; password?: string } = {};
+      if (emailChanged) authPatch.email = nextEmail;
+      if (passwordChanged) authPatch.password = profileNewPassword;
+
+      const { error: authError } = await supabase.auth.updateUser(authPatch);
+      if (authError) {
+        setError(`Datos guardados, pero no se pudo actualizar tu acceso: ${authError.message}`);
+        setSavingProfile(false);
+        return;
+      }
+      if (emailChanged) setUserEmail(nextEmail);
+    }
+
+    setProfile((prev) =>
+      prev
+        ? {
+            ...prev,
+            full_name: cleanName,
+            phone: profilePhone.trim() || null,
+            address: profileAddress.trim() || null,
+            birth_date: profileBirthDate.trim() || null,
+          }
+        : prev
+    );
+    setProfileNewPassword('');
+    setShowProfileModal(false);
+    setSavingProfile(false);
+    setSuccessMsg(
+      emailChanged
+        ? 'Perfil actualizado. Si cambiaste tu correo, revisa tu bandeja para confirmar.'
+        : 'Perfil actualizado correctamente.'
+    );
   }
 
   async function handleLogout() {
@@ -2038,6 +2129,23 @@ export default function HomePage() {
 
             <button
               type="button"
+              onClick={() => {
+                setProfileFullName(profile.full_name || '');
+                setProfilePhone(profile.phone || '');
+                setProfileAddress(profile.address || '');
+                setProfileBirthDate(profile.birth_date || '');
+                setProfileEmailInput(userEmail);
+                setProfileNewPassword('');
+                setShowProfileModal(true);
+              }}
+              className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 transition w-fit cursor-pointer whitespace-nowrap"
+            >
+              <UserCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              Mi perfil
+            </button>
+
+            <button
+              type="button"
               onClick={handleLogout}
               className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-red-500/20 border border-slate-800 hover:border-red-500/40 text-slate-300 hover:text-red-300 transition w-fit cursor-pointer whitespace-nowrap"
             >
@@ -2955,6 +3063,126 @@ export default function HomePage() {
           )}
         </section>
       </div>
+
+      {showProfileModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-slate-100 flex items-center gap-2">
+                <UserCircle2 className="w-5 h-5 text-emerald-400" />
+                Mi perfil
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="space-y-3">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Nombre completo</label>
+                <input
+                  type="text"
+                  required
+                  value={profileFullName}
+                  onChange={(e) => setProfileFullName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              {profile.rut && (
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">RUT (solo lectura)</label>
+                  <input
+                    type="text"
+                    readOnly
+                    value={profile.rut}
+                    className="w-full bg-slate-950/60 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-400 cursor-not-allowed"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Correo electrónico</label>
+                <input
+                  type="email"
+                  value={profileEmailInput}
+                  onChange={(e) => setProfileEmailInput(e.target.value)}
+                  placeholder="tu-correo@empresa.cl"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Teléfono</label>
+                  <input
+                    type="tel"
+                    value={profilePhone}
+                    onChange={(e) => setProfilePhone(e.target.value)}
+                    placeholder="+56 9 1234 5678"
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs text-slate-400 mb-1">Fecha de nacimiento</label>
+                  <input
+                    type="date"
+                    value={profileBirthDate}
+                    onChange={(e) => setProfileBirthDate(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">Dirección</label>
+                <input
+                  type="text"
+                  value={profileAddress}
+                  onChange={(e) => setProfileAddress(e.target.value)}
+                  placeholder="Calle, número, comuna"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Nueva contraseña (opcional, mín. 6 caracteres)
+                </label>
+                <input
+                  type="password"
+                  minLength={6}
+                  value={profileNewPassword}
+                  onChange={(e) => setProfileNewPassword(e.target.value)}
+                  placeholder="Dejar en blanco para no cambiar"
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowProfileModal(false)}
+                  className="px-4 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfile}
+                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 cursor-pointer"
+                >
+                  {savingProfile ? 'Guardando...' : 'Guardar cambios'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {showTeamModal && isAdmin && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
