@@ -155,8 +155,23 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 sm:p-8 space-y-6 shadow-2xl">
+    <main className="relative min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6 overflow-hidden">
+      {/* Foto de fondo de la operaria DStock */}
+      <img
+        src="/brand/login-bg-rf.jpg"
+        alt=""
+        aria-hidden="true"
+        className="fixed inset-0 w-full h-full object-cover object-top z-0 pointer-events-none"
+      />
+
+      {/* Capa oscura para mantener legible el formulario */}
+      <div
+        className="fixed inset-0 bg-slate-950/75 backdrop-blur-[2px] z-10 pointer-events-none"
+        aria-hidden="true"
+      />
+
+      {/* Tarjeta de login */}
+      <div className="relative z-20 bg-slate-900/85 backdrop-blur-md border border-slate-700/70 rounded-2xl w-full max-w-md p-6 sm:p-8 space-y-6 shadow-2xl">
         <div className="text-center space-y-2">
           <img
             src="/brand/dstock-logo.png"
@@ -166,14 +181,14 @@ export default function LoginPage() {
           <p className="text-xs font-medium text-emerald-400 tracking-wide">
             Escanea, valida y controla tu bodega sin errores.
           </p>
-          <p className="text-sm text-slate-400">
+          <p className="text-sm text-slate-300">
             {mode === 'login'
               ? 'Inicia sesión para gestionar tu inventario'
               : 'Crea tu cuenta para vincularte a una empresa'}
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-950 border border-slate-800 rounded-xl">
+        <div className="grid grid-cols-2 gap-1 p-1 bg-slate-950/80 border border-slate-800 rounded-xl">
           <button
             type="button"
             onClick={() => {
@@ -223,7 +238,7 @@ export default function LoginPage() {
         <form onSubmit={handleSubmit} className="space-y-4">
           {mode === 'register' && (
             <div className="space-y-1">
-              <label className="block text-xs text-slate-400">
+              <label className="block text-xs text-slate-300">
                 Nombre completo (opcional)
               </label>
               <input
@@ -231,13 +246,13 @@ export default function LoginPage() {
                 placeholder="Ej: Juan Pérez"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+                className="w-full bg-slate-950/80 border border-slate-700 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
               />
             </div>
           )}
 
           <div className="space-y-1">
-            <label className="block text-xs text-slate-400">
+            <label className="block text-xs text-slate-300">
               Correo electrónico
             </label>
             <input
@@ -247,12 +262,12 @@ export default function LoginPage() {
               placeholder="tu@correo.com"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
+              className="w-full bg-slate-950/80 border border-slate-700 rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
             />
           </div>
 
           <div className="space-y-1">
-            <label className="block text-xs text-slate-400">Contraseña</label>
+            <label className="block text-xs text-slate-300">Contraseña</label>
             <div className="relative">
               <input
                 type={showPassword ? 'text' : 'password'}
@@ -263,7 +278,7 @@ export default function LoginPage() {
                 placeholder="Mínimo 8 caracteres"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2.5 pr-10 text-sm focus:outline-none focus:border-emerald-500"
+                className="w-full bg-slate-950/80 border border-slate-700 rounded-lg px-3 py-2.5 pr-10 text-sm focus:outline-none focus:border-emerald-500"
               />
               <button
                 type="button"
@@ -283,7 +298,7 @@ export default function LoginPage() {
           {mode === 'register' && (
             <>
               <div className="space-y-1">
-                <label className="block text-xs text-slate-400">
+                <label className="block text-xs text-slate-300">
                   Confirmar contraseña
                 </label>
                 <div className="relative">
@@ -294,10 +309,10 @@ export default function LoginPage() {
                     placeholder="Repite tu contraseña"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
-                    className={`w-full bg-slate-950 border rounded-lg px-3 py-2.5 pr-10 text-sm focus:outline-none ${
+                    className={`w-full bg-slate-950/80 border rounded-lg px-3 py-2.5 pr-10 text-sm focus:outline-none ${
                       confirmPassword.length > 0 && !passwordsMatch
                         ? 'border-red-500/70 focus:border-red-500'
-                        : 'border-slate-800 focus:border-emerald-500'
+                        : 'border-slate-700 focus:border-emerald-500'
                     }`}
                   />
                   <button
@@ -337,7 +352,7 @@ export default function LoginPage() {
                   <li
                     key={rule.label}
                     className={`flex items-center gap-1.5 ${
-                      rule.ok ? 'text-emerald-400' : 'text-slate-500'
+                      rule.ok ? 'text-emerald-400' : 'text-slate-400'
                     }`}
                   >
                     {rule.ok ? (
