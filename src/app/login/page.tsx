@@ -2,6 +2,10 @@
 
 import { useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import PasswordChecklist, {
+  getPasswordChecks,
+  hasSequentialRun,
+} from '@/components/PasswordChecklist';
 import {
   Building2,
   User,
@@ -51,56 +55,21 @@ function isSyntheticRutEmail(email: string | null | undefined): boolean {
   return Boolean(email && email.toLowerCase().endsWith('@rut.dstock.local'));
 }
 
-function hasSequentialRun(value: string, minRun = 3): boolean {
-  const s = value.toLowerCase();
-  if (s.length < minRun) return false;
-
-  let asc = 1;
-  let desc = 1;
-
-  for (let i = 1; i < s.length; i += 1) {
-    const prev = s.charCodeAt(i - 1);
-    const curr = s.charCodeAt(i);
-    const bothAlpha = prev >= 97 && prev <= 122 && curr >= 97 && curr <= 122;
-    const bothDigit = prev >= 48 && prev <= 57 && curr >= 48 && curr <= 57;
-
-    if (bothAlpha || bothDigit) {
-      if (curr - prev === 1) {
-        asc += 1;
-        desc = 1;
-      } else if (prev - curr === 1) {
-        desc += 1;
-        asc = 1;
-      } else {
-        asc = 1;
-        desc = 1;
-      }
-
-      if (asc >= minRun || desc >= minRun) return true;
-    } else {
-      asc = 1;
-      desc = 1;
-    }
-  }
-
-  return false;
-}
-
 export function validateStrongPassword(password: string): string | null {
-  if (password.length < 6) {
-    return 'La contraseña debe tener al menos 6 caracteres.';
+  if (password.length < 8) {
+    return 'La contraseña debe tener al menos 8 caracteres.';
   }
   if (!/[A-Z]/.test(password)) {
     return 'La contraseña debe incluir al menos una letra mayúscula.';
   }
-  if (!/[a-z]/.test(password)) {
-    return 'La contraseña debe incluir al menos una letra minúscula.';
+  if (!/\d/.test(password)) {
+    return 'La contraseña debe incluir al menos un número.';
   }
-  if (!/[!@?&$#*]/.test(password)) {
-    return 'La contraseña debe incluir al menos uno de estos caracteres: ! @ ? & $ # *';
+  if (!/[!@?&$#*%=]/.test(password)) {
+    return 'La contraseña debe incluir al menos un carácter especial (!, @, ?, &, $, #, *, %, =).';
   }
-  if (hasSequentialRun(password, 3)) {
-    return 'No uses números o letras seguidos (ejemplo: 1234, 4321, abcd, dcba).';
+  if (hasSequentialRun(password, 4)) {
+    return 'No uses 4+ letras o números seguidos (ej: abcd, 1234).';
   }
   return null;
 }
@@ -324,6 +293,12 @@ export default function LoginPage() {
     }
   }
 
+  const registerChecklist = [
+    { label: 'Nombre completo ingresado', ok: fullName.trim().length > 0 },
+    { label: 'RUT chileno válido', ok: rut.trim().length > 0 && isValidRut(rut) },
+    ...getPasswordChecks(password, confirmPassword),
+  ];
+
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-md bg-slate-900/95 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl space-y-6">
@@ -496,7 +471,7 @@ export default function LoginPage() {
                 <label className="block text-xs text-slate-400 mb-1">Correo electrónico</label>
                 <input
                   type="email"
-                  placeholder="correo@empresa.cl"
+                  placeholder="tu@correo.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 text-sm focus:outline-none focus:border-emerald-500"
@@ -537,12 +512,12 @@ export default function LoginPage() {
               </div>
 
               <div>
-                <label className="block text-xs text-slate-400 mb-1">Crear contraseña</label>
+                <label className="block text-xs text-slate-400 mb-1">Contraseña</label>
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
                     required
-                    placeholder="Mayúscula, minúscula y !@?&$#*"
+                    placeholder="Mínimo 8 caracteres"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3.5 py-2.5 pr-10 text-sm focus:outline-none focus:border-emerald-500"
@@ -556,9 +531,6 @@ export default function LoginPage() {
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Mín. 6 caracteres, 1 mayúscula, 1 minúscula, 1 símbolo (!@?&$#*) y sin secuencias (1234, abcd).
-                </p>
               </div>
 
               <div>
@@ -586,6 +558,8 @@ export default function LoginPage() {
                   </button>
                 </div>
               </div>
+
+              <PasswordChecklist items={registerChecklist} />
             </>
           )}
 

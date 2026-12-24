@@ -11,6 +11,10 @@ import { downloadCsv } from '@/lib/exportCsv';
 import { QRCodeSVG } from 'qrcode.react';
 import Barcode from 'react-barcode';
 import QrScanner from '@/components/QrScanner';
+import PasswordChecklist, {
+  getPasswordChecks,
+  hasSequentialRun,
+} from '@/components/PasswordChecklist';
 import {
   Package,
   LogOut,
@@ -129,56 +133,21 @@ function cleanRut(value: string): string {
   return value.replace(/[^0-9kK]/g, '').toUpperCase();
 }
 
-function hasSequentialRun(value: string, minRun = 3): boolean {
-  const s = value.toLowerCase();
-  if (s.length < minRun) return false;
-
-  let asc = 1;
-  let desc = 1;
-
-  for (let i = 1; i < s.length; i += 1) {
-    const prev = s.charCodeAt(i - 1);
-    const curr = s.charCodeAt(i);
-    const bothAlpha = prev >= 97 && prev <= 122 && curr >= 97 && curr <= 122;
-    const bothDigit = prev >= 48 && prev <= 57 && curr >= 48 && curr <= 57;
-
-    if (bothAlpha || bothDigit) {
-      if (curr - prev === 1) {
-        asc += 1;
-        desc = 1;
-      } else if (prev - curr === 1) {
-        desc += 1;
-        asc = 1;
-      } else {
-        asc = 1;
-        desc = 1;
-      }
-
-      if (asc >= minRun || desc >= minRun) return true;
-    } else {
-      asc = 1;
-      desc = 1;
-    }
-  }
-
-  return false;
-}
-
 function validateStrongPassword(password: string): string | null {
-  if (password.length < 6) {
-    return 'La contraseña debe tener al menos 6 caracteres.';
+  if (password.length < 8) {
+    return 'La contraseña debe tener al menos 8 caracteres.';
   }
   if (!/[A-Z]/.test(password)) {
     return 'La contraseña debe incluir al menos una letra mayúscula.';
   }
-  if (!/[a-z]/.test(password)) {
-    return 'La contraseña debe incluir al menos una letra minúscula.';
+  if (!/\d/.test(password)) {
+    return 'La contraseña debe incluir al menos un número.';
   }
-  if (!/[!@?&$#*]/.test(password)) {
-    return 'La contraseña debe incluir al menos uno de estos caracteres: ! @ ? & $ # *';
+  if (!/[!@?&$#*%=]/.test(password)) {
+    return 'La contraseña debe incluir al menos un carácter especial (!, @, ?, &, $, #, *, %, =).';
   }
-  if (hasSequentialRun(password, 3)) {
-    return 'No uses números o letras seguidos (ejemplo: 1234, 4321, abcd, dcba).';
+  if (hasSequentialRun(password, 4)) {
+    return 'No uses 4+ letras o números seguidos (ej: abcd, 1234).';
   }
   return null;
 }
@@ -3314,7 +3283,7 @@ export default function HomePage() {
                       type={showNewPassword ? 'text' : 'password'}
                       value={profileNewPassword}
                       onChange={(e) => setProfileNewPassword(e.target.value)}
-                      placeholder="Mayúscula, minúscula y !@?&$#*"
+                      placeholder="Mínimo 8 caracteres"
                       className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 pr-10 text-sm focus:outline-none focus:border-emerald-500"
                     />
                     <button
@@ -3330,9 +3299,6 @@ export default function HomePage() {
                       )}
                     </button>
                   </div>
-                  <p className="text-[11px] text-slate-500 mt-1">
-                    Mín. 6 caracteres, 1 mayúscula, 1 minúscula, 1 símbolo (!@?&$#*) y sin secuencias (1234, abcd).
-                  </p>
                 </div>
 
                 <div>
@@ -3361,6 +3327,10 @@ export default function HomePage() {
                     </button>
                   </div>
                 </div>
+
+                <PasswordChecklist
+                  items={getPasswordChecks(profileNewPassword, profileConfirmPassword)}
+                />
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
