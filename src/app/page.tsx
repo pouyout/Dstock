@@ -35,6 +35,7 @@ import {
   AlertTriangle,
   Layers,
   Download,
+  Warehouse,
 } from 'lucide-react';
 
 interface Product {
@@ -56,6 +57,11 @@ interface Profile {
   full_name: string | null;
   role: string;
   org_name?: string;
+}
+
+interface WarehouseItem {
+  id: string;
+  name: string;
 }
 
 interface MovementRow {
@@ -80,7 +86,7 @@ interface InventoryBatchRow {
   unit_type: 'pallet' | 'unit';
   quantity: number;
   manufactured_date: string | null;
-  expiration_date: string;
+  expiration_date: string | null;
 }
 
 const MOVEMENT_REASONS: Record<'ENTRADA' | 'SALIDA' | 'AJUSTE', string[]> = {
@@ -128,7 +134,7 @@ function isValidManufacturedDate(value: string | null | undefined): boolean {
 }
 
 function formatDateDMY(value: string | null | undefined) {
-  if (!value) return '—';
+  if (!value) return 'Sin vencimiento';
   const clean = String(value).trim();
   const isoMatch = clean.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (isoMatch) {
@@ -284,7 +290,12 @@ export default function HomePage() {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [userId, setUserId] = useState('');
   const [userEmail, setUserEmail] = useState('');
+  const [warehouses, setWarehouses] = useState<WarehouseItem[]>([]);
   const [warehouseId, setWarehouseId] = useState('');
+  const [showNewWarehouseModal, setShowNewWarehouseModal] = useState(false);
+  const [newWarehouseName, setNewWarehouseName] = useState('');
+  const [creatingWarehouse, setCreatingWarehouse] = useState(false);
+
   const [products, setProducts] = useState<Product[]>([]);
   const [movements, setMovements] = useState<MovementRow[]>([]);
   const [batches, setBatches] = useState<InventoryBatchRow[]>([]);
@@ -504,7 +515,13 @@ export default function HomePage() {
   );
 
   useRfScanner({
-    enabled: Boolean(profile && warehouseId && !pendingRfDeleteProduct && !showScanner),
+    enabled: Boolean(
+      profile &&
+        warehouseId &&
+        !pendingRfDeleteProduct &&
+        !showScanner &&
+        !showNewWarehouseModal
+    ),
     onScan: handleRfScan,
   });
 
@@ -527,7 +544,7 @@ export default function HomePage() {
       const items: BatchItem[] = dbBatches.map((b) => {
         const rawUnit: 'un.' | 'pallet' = b.unit_type === 'pallet' ? 'pallet' : 'un.';
         return {
-          dateKey: b.expiration_date,
+          dateKey: b.expiration_date || 'sin-vencimiento',
           qty: b.quantity,
           unit: formatUnitLabel(b.quantity, rawUnit),
           rawUnit,
@@ -630,10 +647,12 @@ export default function HomePage() {
         if (item.rawUnit === 'pallet') palletQty += item.qty;
         else unitQty += item.qty;
 
-        const expInfo = getExpirationInfo(item.dateKey);
-        if (expInfo.isUrgent) {
-          if (item.rawUnit === 'pallet') riskPallets += item.qty;
-          else riskUnits += item.qty;
+        if (item.dateKey !== 'sin-vencimiento') {
+          const expInfo = getExpirationInfo(item.dateKey);
+          if (expInfo.isUrgent) {
+            if (item.rawUnit === 'pallet') riskPallets += item.qty;
+            else riskUnits += item.qty;
+          }
         }
       });
       unitQty += batch.untrackedQty;
@@ -711,6 +730,7 @@ export default function HomePage() {
         manufactured_date: isValidManufacturedDate(p.manufactured_date)
           ? p.manufactured_date
           : null,
+        expiration_date: p.expiration_date || null,
         is_deleted: Boolean(p.is_deleted),
         stock: p.is_deleted ? ownStock : skuTotals.get(key) ?? ownStock,
       };
@@ -743,6 +763,18 @@ export default function HomePage() {
     if (!batchError && data) {
       setBatches(data as InventoryBatchRow[]);
     }
+  }
+
+  async function loadWarehouseData(whId: string) {
+    setWarehouseId(whId);
+    setMoveProductId('');
+    setSelectedQr(null);
+    setSelectedBatchProduct(null);
+    await Promise.all([
+      fetchProductsWithStock(whId),
+      fetchMovements(whId),
+      fetchBatches(whId),
+    ]);
   }
 
   useEffect(() => {
@@ -789,13 +821,11 @@ export default function HomePage() {
           if (orgData?.name) orgName = orgData.name;
         }
 
-        const { data: whData } = await supabase
+        const { data: whList } = await supabase
           .from('warehouses')
-          .select('id')
+          .select('id, name')
           .eq('organization_id', profileData.organization_id)
-          .order('created_at', { ascending: true })
-          .limit(1)
-          .maybeSingle();
+          .order('created_at', { ascending: true });
 
         if (active) {
           setProfile({
@@ -804,12 +834,16 @@ export default function HomePage() {
           });
           setOrgNameInput(orgName);
 
-          if (whData) {
-            setWarehouseId(whData.id);
+          const list = (whList || []) as WarehouseItem[];
+          setWarehouses(list);
+
+          if (list.length > 0) {
+            const firstWhId = list[0].id;
+            setWarehouseId(firstWhId);
             await Promise.all([
-              fetchProductsWithStock(whData.id),
-              fetchMovements(whData.id),
-              fetchBatches(whData.id),
+              fetchProductsWithStock(firstWhId),
+              fetchMovements(firstWhId),
+              fetchBatches(firstWhId),
             ]);
           } else {
             setError('No se encontró una bodega para tu empresa.');
@@ -831,6 +865,40 @@ export default function HomePage() {
       active = false;
     };
   }, []);
+
+  async function handleCreateWarehouse(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profile || !isAdmin) return;
+    const cleanName = newWarehouseName.trim();
+    if (!cleanName) return;
+
+    setError('');
+    setSuccessMsg('');
+    setCreatingWarehouse(true);
+
+    const { data, error: whError } = await supabase
+      .from('warehouses')
+      .insert({
+        organization_id: profile.organization_id,
+        name: cleanName,
+      })
+      .select('id, name')
+      .single();
+
+    if (whError || !data) {
+      setError(whError?.message || 'No se pudo crear la bodega.');
+      setCreatingWarehouse(false);
+      return;
+    }
+
+    const nextList = [...warehouses, data as WarehouseItem];
+    setWarehouses(nextList);
+    setNewWarehouseName('');
+    setShowNewWarehouseModal(false);
+    setCreatingWarehouse(false);
+    await loadWarehouseData(data.id);
+    setSuccessMsg(`Bodega "${data.name}" creada y seleccionada.`);
+  }
 
   async function handleLogout() {
     try {
@@ -950,7 +1018,7 @@ export default function HomePage() {
       }
       setSku(cleanCode);
       setError('');
-      setSuccessMsg(`Código "${cleanCode}" listo. Ingresa el nombre y la fecha de vencimiento.`);
+      setSuccessMsg(`Código "${cleanCode}" listo. Ingresa el nombre (vencimiento opcional).`);
       setTimeout(() => nameInputRef.current?.focus(), 50);
       return;
     }
@@ -979,18 +1047,14 @@ export default function HomePage() {
     setError('');
     setSuccessMsg('');
 
-    if (!expirationDate) {
-      setError('La fecha de vencimiento es obligatoria para registrar un producto.');
-      return;
-    }
-
     setSaving(true);
     const cleanSku = sku.trim().toUpperCase();
     const parsedInitialStock = Math.max(0, Number(initialStock) || 0);
     const parsedUnitsPerPallet = Math.max(1, Number(unitsPerPallet) || 1);
     const parsedUnitPrice = Math.max(0, Number(salePrice) || 0);
     const parsedPalletPrice = Math.max(0, Number(palletPrice) || 0);
-    const expDMY = formatDateDMY(expirationDate);
+    const expValue = expirationDate.trim() ? expirationDate.trim() : null;
+    const expDMY = expValue ? formatDateDMY(expValue) : 'Sin vencimiento';
     const validFab = isValidManufacturedDate(manufacturedDate) ? manufacturedDate : null;
     const initUnitLabel = formatCatalogUnitLabel(parsedInitialStock, createUnit);
 
@@ -1005,7 +1069,7 @@ export default function HomePage() {
         units_per_pallet: parsedUnitsPerPallet,
         min_stock: Number(minStock) || 5,
         manufactured_date: validFab,
-        expiration_date: expirationDate,
+        expiration_date: expValue,
         is_deleted: false,
       })
       .select(
@@ -1029,7 +1093,7 @@ export default function HomePage() {
           p_product_id: data.id,
           p_unit_type: createUnit === 'pallet' ? 'pallet' : 'unit',
           p_quantity: parsedInitialStock,
-          p_expiration_date: expirationDate,
+          p_expiration_date: expValue,
           p_manufactured_date: validFab,
           p_note: 'Motivo: Ingreso de lote · Stock inicial',
         });
@@ -1061,7 +1125,7 @@ export default function HomePage() {
       skuInputRef.current?.focus();
       setSuccessMsg(
         parsedInitialStock > 0
-          ? `Sistema: Producto ${data.sku} creado con +${parsedInitialStock} ${initUnitLabel} · Venc: ${expDMY}.`
+          ? `Sistema: Producto ${data.sku} creado con +${parsedInitialStock} ${initUnitLabel} · ${expDMY}.`
           : `Sistema: Producto ${data.sku} creado correctamente.`
       );
     }
@@ -1094,16 +1158,12 @@ export default function HomePage() {
     setError('');
     setSuccessMsg('');
 
-    if (!editExpirationDate) {
-      setError('La fecha de vencimiento es obligatoria.');
-      return;
-    }
-
     setUpdating(true);
     const cleanSku = editSku.trim().toUpperCase();
     const validFab = isValidManufacturedDate(editManufacturedDate)
       ? editManufacturedDate
       : null;
+    const expValue = editExpirationDate.trim() ? editExpirationDate.trim() : null;
 
     const { data, error: updateError } = await supabase
       .from('products')
@@ -1115,7 +1175,7 @@ export default function HomePage() {
         units_per_pallet: Math.max(1, Number(editUnitsPerPallet) || 1),
         min_stock: Number(editMinStock) || 0,
         manufactured_date: validFab,
-        expiration_date: editExpirationDate,
+        expiration_date: expValue,
       })
       .eq('id', editingProduct.id)
       .select(
@@ -1156,15 +1216,11 @@ export default function HomePage() {
       return;
     }
 
-    if (!moveExpirationDate) {
-      setError('La fecha de vencimiento es obligatoria para cualquier movimiento.');
-      return;
-    }
-
     setMoving(true);
 
     const currentProd = products.find((p) => p.id === moveProductId);
-    const expDMY = formatDateDMY(moveExpirationDate);
+    const expValue = moveExpirationDate.trim() ? moveExpirationDate.trim() : null;
+    const expDMY = expValue ? formatDateDMY(expValue) : 'Sin vencimiento';
     const validFab = isValidManufacturedDate(moveManufacturedDate)
       ? moveManufacturedDate
       : null;
@@ -1186,7 +1242,7 @@ export default function HomePage() {
         p_product_id: moveProductId,
         p_unit_type: detectedUnit === 'pallet' ? 'pallet' : 'unit',
         p_quantity: qty,
-        p_expiration_date: moveExpirationDate,
+        p_expiration_date: expValue,
         p_manufactured_date: validFab,
         p_note: `${reasonTag} · ${cleanNote}`,
       });
@@ -1218,7 +1274,7 @@ export default function HomePage() {
         p_product_id: moveProductId,
         p_unit_type: detectedUnit === 'pallet' ? 'pallet' : 'unit',
         p_new_quantity: qty,
-        p_expiration_date: moveExpirationDate,
+        p_expiration_date: expValue,
         p_manufactured_date: validFab,
         p_note:
           looseUnits > 0
@@ -1239,7 +1295,7 @@ export default function HomePage() {
           p_product_id: moveProductId,
           p_unit_type: 'unit',
           p_new_quantity: looseUnits,
-          p_expiration_date: moveExpirationDate,
+          p_expiration_date: expValue,
           p_manufactured_date: validFab,
           p_note: `${reasonTag} · ${cleanNote} (unidades sueltas)`,
         });
@@ -1251,7 +1307,8 @@ export default function HomePage() {
         }
       }
     } else {
-      const finalNote = `-${qty} ${unitLabel} · ${reasonTag} · ${cleanNote} · Venc: ${expDMY}${fabPart}`;
+      const expPart = expValue ? ` · Venc: ${expDMY}` : '';
+      const finalNote = `-${qty} ${unitLabel} · ${reasonTag} · ${cleanNote}${expPart}${fabPart}`;
       const { error: moveError } = await supabase.from('movements').insert({
         organization_id: profile.organization_id,
         product_id: moveProductId,
@@ -1271,8 +1328,8 @@ export default function HomePage() {
 
     if (isAdmin && moveType === 'ENTRADA') {
       const patch: { expiration_date?: string; manufactured_date?: string } = {};
-      if (!currentProd?.expiration_date) {
-        patch.expiration_date = moveExpirationDate;
+      if (!currentProd?.expiration_date && expValue) {
+        patch.expiration_date = expValue;
       }
       if (validFab) {
         patch.manufactured_date = validFab;
@@ -1296,9 +1353,9 @@ export default function HomePage() {
         ? `Sistema: ${moveReason} registrada (-${qty} ${unitLabel} · FEFO).`
         : moveType === 'AJUSTE'
         ? looseUnits > 0
-          ? `Sistema: ${moveReason} aplicada (${qty} ${unitLabel} + ${looseUnits} ${formatCatalogUnitLabel(looseUnits, 'un.')} · Venc: ${expDMY}).`
-          : `Sistema: ${moveReason} aplicada en lote (${qty} ${unitLabel} · Venc: ${expDMY}).`
-        : `Sistema: ${moveReason} registrada (+${qty} ${unitLabel} · Venc: ${expDMY}).`
+          ? `Sistema: ${moveReason} aplicada (${qty} ${unitLabel} + ${looseUnits} ${formatCatalogUnitLabel(looseUnits, 'un.')} · ${expDMY}).`
+          : `Sistema: ${moveReason} aplicada en lote (${qty} ${unitLabel} · ${expDMY}).`
+        : `Sistema: ${moveReason} registrada (+${qty} ${unitLabel} · ${expDMY}).`
     );
     setMoving(false);
   }
@@ -1565,7 +1622,7 @@ export default function HomePage() {
                 className="h-10 w-auto object-contain shrink-0"
               />
             </div>
-            <div className="text-sm text-slate-400 flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-1 mt-2">
+            <div className="text-sm text-slate-400 flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-1.5 mt-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-200 whitespace-nowrap">
                 <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 {profile.org_name || 'Mi Empresa'}
@@ -1583,6 +1640,35 @@ export default function HomePage() {
                   <Pencil className="w-3.5 h-3.5" />
                 </button>
               )}
+              <span className="text-slate-600">·</span>
+              <div className="inline-flex items-center gap-1.5 shrink-0">
+                <Warehouse className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <select
+                  value={warehouseId}
+                  onChange={(e) => loadWarehouseData(e.target.value)}
+                  title="Seleccionar bodega activa"
+                  className="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-0.5 text-xs font-medium text-slate-100 focus:outline-none focus:border-emerald-500 cursor-pointer"
+                >
+                  {warehouses.map((wh) => (
+                    <option key={wh.id} value={wh.id}>
+                      {wh.name}
+                    </option>
+                  ))}
+                </select>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNewWarehouseName('');
+                      setShowNewWarehouseModal(true);
+                    }}
+                    className="text-xs px-2 py-0.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 transition cursor-pointer whitespace-nowrap"
+                    title="Crear nueva bodega"
+                  >
+                    + Bodega
+                  </button>
+                )}
+              </div>
               <span className="text-slate-600">·</span>
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-slate-900 border border-slate-800 text-emerald-300 whitespace-nowrap">
                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -1823,12 +1909,11 @@ export default function HomePage() {
                 </div>
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    Fecha de vencimiento (obligatoria · DD-MM-AAAA)
+                    Fecha de vencimiento (opcional)
                   </label>
                   <input
                     type="date"
                     min="1900-01-01"
-                    required
                     value={expirationDate}
                     onChange={(e) => setExpirationDate(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
@@ -1900,9 +1985,7 @@ export default function HomePage() {
                 if (found) {
                   setMoveUnit(getProductUnit(found));
                   setMoveLooseUnits('0');
-                  if (found.expiration_date) {
-                    setMoveExpirationDate(found.expiration_date);
-                  }
+                  setMoveExpirationDate(found.expiration_date || '');
                   setMoveManufacturedDate(
                     isValidManufacturedDate(found.manufactured_date)
                       ? found.manufactured_date || ''
@@ -1997,8 +2080,7 @@ export default function HomePage() {
             <input
               type="date"
               min="1900-01-01"
-              required
-              title="Fecha de vencimiento del lote (obligatoria)"
+              title="Fecha de vencimiento del lote (opcional)"
               value={moveExpirationDate}
               onChange={(e) => setMoveExpirationDate(e.target.value)}
               className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
@@ -2070,11 +2152,13 @@ export default function HomePage() {
                   </>
                 )}
                 <span className="text-slate-300 ml-2">· {moveReason}</span>
-                {moveExpirationDate && (
+                {moveExpirationDate ? (
                   <span className={`ml-2 ${getExpirationInfo(moveExpirationDate).className}`}>
                     · Venc. lote: {formatDateDMY(moveExpirationDate)}
                     {getExpirationInfo(moveExpirationDate).badge}
                   </span>
+                ) : (
+                  <span className="ml-2 text-slate-500">· Sin vencimiento</span>
                 )}
               </p>
             ) : (
@@ -2251,7 +2335,7 @@ export default function HomePage() {
           {filteredProducts.length === 0 ? (
             <p className="p-6 text-sm text-slate-400 text-center">
               {products.length === 0
-                ? 'Aún no tienes productos registrados. Agrega el primero arriba.'
+                ? 'Aún no tienes productos registrados en esta bodega. Agrega el primero arriba.'
                 : 'No hay productos que coincidan con tu búsqueda.'}
             </p>
           ) : (
@@ -2332,13 +2416,17 @@ export default function HomePage() {
                             <div
                               className={`${baseExpStyle.className} whitespace-nowrap`}
                             >
-                              Venc: {formatDateDMY(p.expiration_date)}
-                              {baseExpStyle.badge}
+                              {p.expiration_date
+                                ? `Venc: ${formatDateDMY(p.expiration_date)}${baseExpStyle.badge}`
+                                : 'Sin vencimiento'}
                             </div>
                             {batch.items.length > 0 && (
                               <div className="text-[11px] flex flex-wrap gap-x-2 gap-y-0.5">
                                 {batch.items.map((item) => {
-                                  const itemStyle = getExpirationInfo(item.dateKey);
+                                  const hasExp = item.dateKey !== 'sin-vencimiento';
+                                  const itemStyle = hasExp
+                                    ? getExpirationInfo(item.dateKey)
+                                    : { className: 'text-slate-500', badge: '', isUrgent: false };
                                   return (
                                     <span
                                       key={`${item.dateKey}-${item.rawUnit}`}
@@ -2348,8 +2436,11 @@ export default function HomePage() {
                                           : 'text-slate-400'
                                       }
                                     >
-                                      {item.qty} {item.unit} ({formatDateDMY(item.dateKey)}
-                                      {itemStyle.badge})
+                                      {item.qty} {item.unit} (
+                                      {hasExp
+                                        ? `${formatDateDMY(item.dateKey)}${itemStyle.badge}`
+                                        : 'sin venc.'}
+                                      )
                                     </span>
                                   );
                                 })}
@@ -2555,6 +2646,58 @@ export default function HomePage() {
         </section>
       </div>
 
+      {showNewWarehouseModal && isAdmin && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-md p-6 space-y-5">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-slate-100">
+                Nueva bodega
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowNewWarehouseModal(false)}
+                className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateWarehouse} className="space-y-4">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Nombre de la bodega
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ej: Bodega Norte"
+                  value={newWarehouseName}
+                  onChange={(e) => setNewWarehouseName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowNewWarehouseModal(false)}
+                  className="px-4 py-2 rounded-lg text-sm bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingWarehouse}
+                  className="px-4 py-2 rounded-lg text-sm font-semibold bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 cursor-pointer"
+                >
+                  {creatingWarehouse ? 'Creando...' : 'Crear bodega'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {selectedBatchProduct && (
         <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
           <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4">
@@ -2605,6 +2748,7 @@ export default function HomePage() {
                 <>
                   <div className="divide-y divide-slate-800 border border-slate-800 rounded-xl overflow-hidden">
                     {prodBatches.map((b) => {
+                      const hasExp = Boolean(b.expiration_date);
                       const exp = getExpirationInfo(b.expiration_date);
                       const unitLabel = b.unit_type === 'pallet' ? 'pallet' : 'un.';
                       const equiv =
@@ -2625,9 +2769,14 @@ export default function HomePage() {
                                 </span>
                               )}
                             </p>
-                            <p className={`text-xs ${exp.className}`}>
-                              Venc: {formatDateDMY(b.expiration_date)}
-                              {exp.badge}
+                            <p
+                              className={`text-xs ${
+                                hasExp ? exp.className : 'text-slate-500'
+                              }`}
+                            >
+                              {hasExp
+                                ? `Venc: ${formatDateDMY(b.expiration_date)}${exp.badge}`
+                                : 'Sin vencimiento'}
                             </p>
                           </div>
                           <button
@@ -2639,7 +2788,7 @@ export default function HomePage() {
                               setMoveUnit(unitLabel);
                               setMoveQty(String(b.quantity));
                               setMoveLooseUnits('0');
-                              setMoveExpirationDate(b.expiration_date);
+                              setMoveExpirationDate(b.expiration_date || '');
                               setMoveManufacturedDate(b.manufactured_date || '');
                               setSelectedBatchProduct(null);
                             }}
@@ -2922,12 +3071,11 @@ export default function HomePage() {
 
                 <div>
                   <label className="block text-xs text-slate-400 mb-1">
-                    Fecha vencimiento (obligatoria)
+                    Fecha vencimiento (opcional)
                   </label>
                   <input
                     type="date"
                     min="1900-01-01"
-                    required
                     value={editExpirationDate}
                     onChange={(e) => setEditExpirationDate(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
