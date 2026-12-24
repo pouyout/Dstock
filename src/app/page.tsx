@@ -91,6 +91,8 @@ interface MovementRow {
   quantity: number;
   note: string | null;
   created_at: string;
+  user_id?: string | null;
+  actor_name?: string | null;
 }
 
 interface BatchItem {
@@ -827,15 +829,36 @@ export default function HomePage() {
   }
 
   async function fetchMovements(whId: string) {
+    const { data: rpcData, error: rpcError } = await supabase.rpc(
+      'get_warehouse_movements_audit',
+      {
+        p_warehouse_id: whId,
+        p_limit: 200,
+      }
+    );
+
+    if (!rpcError && Array.isArray(rpcData)) {
+      setMovements(rpcData as MovementRow[]);
+      return;
+    }
+
     const { data, error: movError } = await supabase
       .from('movements')
-      .select('id, product_id, type, quantity, note, created_at')
+      .select('id, product_id, type, quantity, note, created_at, user_id')
       .eq('warehouse_id', whId)
       .order('created_at', { ascending: false })
       .limit(200);
 
     if (!movError && data) {
-      setMovements(data as MovementRow[]);
+      setMovements(
+        (data as MovementRow[]).map((row) => ({
+          ...row,
+          actor_name:
+            row.user_id && row.user_id === userId
+              ? profile?.full_name || 'Tú'
+              : 'Usuario del sistema',
+        }))
+      );
     }
   }
 
@@ -948,6 +971,9 @@ export default function HomePage() {
     setMoveProductId('');
     setSelectedQr(null);
     setSelectedBatchProduct(null);
+    setSearchTerm('');
+    setStatusFilter('ALL');
+    setMovementReasonFilter('ALL');
     await Promise.all([
       fetchProductsWithStock(whId),
       fetchMovements(whId),
@@ -1889,6 +1915,7 @@ export default function HomePage() {
     const today = new Date().toISOString().slice(0, 10);
     const headers = [
       'Fecha',
+      'Usuario',
       'SKU',
       'Producto',
       'Tipo',
@@ -1903,6 +1930,7 @@ export default function HomePage() {
       const movUnit = formatCatalogUnitLabel(m.quantity, extractUnitFromNote(m.note));
       return [
         new Date(m.created_at).toLocaleString('es-CL'),
+        m.actor_name || 'Usuario del sistema',
         prod?.sku || 'ELIMINADO',
         prod?.name || 'Producto eliminado',
         m.type,
@@ -3108,6 +3136,7 @@ export default function HomePage() {
                 <thead className="bg-slate-950/60 text-slate-400 text-xs uppercase">
                   <tr>
                     <th className="px-5 py-3">Fecha</th>
+                    <th className="px-5 py-3">Usuario</th>
                     <th className="px-5 py-3">Producto</th>
                     <th className="px-5 py-3">Tipo</th>
                     <th className="px-5 py-3">Cantidad</th>
@@ -3141,6 +3170,9 @@ export default function HomePage() {
                             hour: '2-digit',
                             minute: '2-digit',
                           })}
+                        </td>
+                        <td className="px-5 py-3 text-slate-300 whitespace-nowrap">
+                          {m.actor_name || 'Usuario del sistema'}
                         </td>
                         <td className="px-5 py-3 font-medium">
                           {prod ? (
