@@ -1076,7 +1076,7 @@ export default function HomePage() {
 
   async function handleCreateProduct(e: React.FormEvent) {
     e.preventDefault();
-    if (!profile || !isAdmin) return;
+    if (!profile || !warehouseId) return;
     setError('');
     setSuccessMsg('');
 
@@ -1788,182 +1788,180 @@ export default function HomePage() {
           </div>
         )}
 
-        {isAdmin && (
-          <section className="bg-slate-900 border border-slate-800 rounded-xl p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-base font-semibold flex items-center gap-2">
-                <Plus className="w-4 h-4 text-emerald-400" />
-                Registrar nuevo producto
-              </h2>
+        <section className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-base font-semibold flex items-center gap-2">
+              <Plus className="w-4 h-4 text-emerald-400" />
+              Registrar nuevo producto
+            </h2>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setScannerMode('create');
-                  setShowScanner(true);
+            <button
+              type="button"
+              onClick={() => {
+                setScannerMode('create');
+                setShowScanner(true);
+              }}
+              className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30 cursor-pointer"
+            >
+              <Camera className="w-4 h-4" />
+              Escanear para agregar
+            </button>
+          </div>
+
+          <form onSubmit={handleCreateProduct} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <input
+                ref={skuInputRef}
+                type="text"
+                required
+                placeholder="SKU / Cód. barras (pistola o RF)"
+                value={sku}
+                onChange={(e) => setSku(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    const clean = sku.trim().toUpperCase();
+                    setSku(clean);
+                    const exists = products.find(
+                      (p) => !p.is_deleted && p.sku.toUpperCase() === clean
+                    );
+                    if (exists) {
+                      setSelectedQr(exists);
+                      setMoveProductId(exists.id);
+                      setMoveUnit(getProductUnit(exists));
+                      setMoveExpirationDate(exists.expiration_date || '');
+                      setMoveManufacturedDate(
+                        isValidManufacturedDate(exists.manufactured_date)
+                          ? exists.manufactured_date || ''
+                          : ''
+                      );
+                      setError('');
+                      setSuccessMsg(
+                        `El código "${exists.sku}" ya existe (${exists.name}). Lo seleccioné para movimientos.`
+                      );
+                    } else {
+                      nameInputRef.current?.focus();
+                    }
+                  }
                 }}
-                className="flex items-center gap-2 text-xs font-semibold px-3 py-1.5 rounded-lg bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/25 border border-emerald-500/30 cursor-pointer"
-              >
-                <Camera className="w-4 h-4" />
-                Escanear para agregar
-              </button>
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              />
+              <input
+                ref={nameInputRef}
+                type="text"
+                required
+                placeholder="Nombre del producto"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-2 focus:outline-none focus:border-emerald-500"
+              />
+              <input
+                type="number"
+                min="0"
+                placeholder="Precio unidad ($)"
+                value={salePrice}
+                onChange={(e) => setSalePrice(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              />
+              <input
+                type="number"
+                min="0"
+                placeholder="Precio pallet ($)"
+                value={palletPrice}
+                onChange={(e) => setPalletPrice(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              />
+              <input
+                type="number"
+                min="1"
+                placeholder="Un. por pallet"
+                title="Unidades contenidas en cada pallet"
+                value={unitsPerPallet}
+                onChange={(e) => setUnitsPerPallet(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              />
+              <input
+                type="number"
+                min="0"
+                placeholder="Stock inicial"
+                title="Cantidad inicial en bodega"
+                value={initialStock}
+                onChange={(e) => setInitialStock(e.target.value)}
+                className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              />
+              <div className="flex gap-2">
+                <select
+                  value={createUnit}
+                  onChange={(e) => setCreateUnit(e.target.value as 'un.' | 'pallet')}
+                  title="Unidad de medida del stock inicial"
+                  className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="un.">Unidades</option>
+                  <option value="pallet">Pallets</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-5 py-2 rounded-lg transition cursor-pointer shrink-0"
+                >
+                  {saving ? 'Guardando...' : 'Agregar'}
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={handleCreateProduct} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <input
-                  ref={skuInputRef}
-                  type="text"
-                  required
-                  placeholder="SKU / Cód. barras (pistola o RF)"
-                  value={sku}
-                  onChange={(e) => setSku(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      const clean = sku.trim().toUpperCase();
-                      setSku(clean);
-                      const exists = products.find(
-                        (p) => !p.is_deleted && p.sku.toUpperCase() === clean
-                      );
-                      if (exists) {
-                        setSelectedQr(exists);
-                        setMoveProductId(exists.id);
-                        setMoveUnit(getProductUnit(exists));
-                        setMoveExpirationDate(exists.expiration_date || '');
-                        setMoveManufacturedDate(
-                          isValidManufacturedDate(exists.manufactured_date)
-                            ? exists.manufactured_date || ''
-                            : ''
-                        );
-                        setError('');
-                        setSuccessMsg(
-                          `El código "${exists.sku}" ya existe (${exists.name}). Lo seleccioné para movimientos.`
-                        );
-                      } else {
-                        nameInputRef.current?.focus();
-                      }
-                    }
-                  }}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                />
-                <input
-                  ref={nameInputRef}
-                  type="text"
-                  required
-                  placeholder="Nombre del producto"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-2 focus:outline-none focus:border-emerald-500"
-                />
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Stock mínimo
+                </label>
                 <input
                   type="number"
                   min="0"
-                  placeholder="Precio unidad ($)"
-                  value={salePrice}
-                  onChange={(e) => setSalePrice(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+                  value={minStock}
+                  onChange={(e) => setMinStock(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500"
                 />
-                <input
-                  type="number"
-                  min="0"
-                  placeholder="Precio pallet ($)"
-                  value={palletPrice}
-                  onChange={(e) => setPalletPrice(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                />
-                <input
-                  type="number"
-                  min="1"
-                  placeholder="Un. por pallet"
-                  title="Unidades contenidas en cada pallet"
-                  value={unitsPerPallet}
-                  onChange={(e) => setUnitsPerPallet(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                />
-                <input
-                  type="number"
-                  min="0"
-                  placeholder="Stock inicial"
-                  title="Cantidad inicial en bodega"
-                  value={initialStock}
-                  onChange={(e) => setInitialStock(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                />
-                <div className="flex gap-2">
-                  <select
-                    value={createUnit}
-                    onChange={(e) => setCreateUnit(e.target.value as 'un.' | 'pallet')}
-                    title="Unidad de medida del stock inicial"
-                    className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value="un.">Unidades</option>
-                    <option value="pallet">Pallets</option>
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={saving}
-                    className="bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-5 py-2 rounded-lg transition cursor-pointer shrink-0"
-                  >
-                    {saving ? 'Guardando...' : 'Agregar'}
-                  </button>
-                </div>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-1">
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Stock mínimo
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={minStock}
-                    onChange={(e) => setMinStock(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Unidad stock mínimo
-                  </label>
-                  <select
-                    value={minStockUnit}
-                    onChange={(e) => setMinStockUnit(e.target.value as 'un.' | 'pallet')}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value="un.">Unidades</option>
-                    <option value="pallet">Pallets</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Fecha de fabricación (opcional)
-                  </label>
-                  <input
-                    type="date"
-                    min="1900-01-01"
-                    value={manufacturedDate}
-                    onChange={(e) => setManufacturedDate(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Fecha de vencimiento (opcional)
-                  </label>
-                  <input
-                    type="date"
-                    min="1900-01-01"
-                    value={expirationDate}
-                    onChange={(e) => setExpirationDate(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
-                  />
-                </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Unidad stock mínimo
+                </label>
+                <select
+                  value={minStockUnit}
+                  onChange={(e) => setMinStockUnit(e.target.value as 'un.' | 'pallet')}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="un.">Unidades</option>
+                  <option value="pallet">Pallets</option>
+                </select>
               </div>
-            </form>
-          </section>
-        )}
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Fecha de fabricación (opcional)
+                </label>
+                <input
+                  type="date"
+                  min="1900-01-01"
+                  value={manufacturedDate}
+                  onChange={(e) => setManufacturedDate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1">
+                  Fecha de vencimiento (opcional)
+                </label>
+                <input
+                  type="date"
+                  min="1900-01-01"
+                  value={expirationDate}
+                  onChange={(e) => setExpirationDate(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-1.5 text-sm text-slate-200 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+          </form>
+        </section>
 
         <RfScannerPanel
           mode={rfQuickMode}
