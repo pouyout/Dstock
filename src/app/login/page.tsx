@@ -158,7 +158,7 @@ export default function LoginPage() {
     <main className="relative min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6 overflow-hidden">
       {/* Foto de fondo de la operaria DStock */}
       <img
-        src="/brand/login-bg-rf.jpg"
+        src="/brand/login-bg-rf.jpeg"
         alt=""
         aria-hidden="true"
         className="fixed inset-0 w-full h-full object-cover object-top z-0 pointer-events-none"
