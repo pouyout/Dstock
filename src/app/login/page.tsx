@@ -90,6 +90,7 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  const hasFullName = fullName.trim().length >= 2;
   const hasMinLength = password.length >= 8;
   const hasUppercase = /[A-Z]/.test(password);
   const hasNumber = /\d/.test(password);
@@ -105,7 +106,14 @@ export default function LoginPage() {
     hasNoSequence &&
     passwordsMatch;
 
+  const canSubmitRegister =
+    hasFullName && isValidChileanRut(rut) && isEmailLike(email) && isPasswordValid;
+
   function validateBeforeRegister(): boolean {
+    if (!hasFullName) {
+      setError('Ingresa tu nombre completo.');
+      return false;
+    }
     if (!isValidChileanRut(rut)) {
       setError('El RUT ingresado no es válido (verifica el dígito verificador).');
       return false;
@@ -177,6 +185,7 @@ export default function LoginPage() {
     if (mode === 'register') {
       if (!validateBeforeRegister()) return;
 
+      const cleanFullName = fullName.trim();
       const cleanEmail = email.trim().toLowerCase();
       const formattedRut = formatRut(rut);
       const normalizedRut = normalizeRut(rut);
@@ -187,7 +196,7 @@ export default function LoginPage() {
         password,
         options: {
           data: {
-            full_name: fullName.trim() || undefined,
+            full_name: cleanFullName,
             rut: normalizedRut,
             rut_formatted: formattedRut,
           },
@@ -203,7 +212,7 @@ export default function LoginPage() {
       if (data.user) {
         await supabase
           .from('profiles')
-          .update({ rut: normalizedRut })
+          .update({ rut: normalizedRut, full_name: cleanFullName })
           .eq('id', data.user.id);
       }
 
@@ -364,10 +373,12 @@ export default function LoginPage() {
             <>
               <div className="space-y-1">
                 <label className="block text-xs text-slate-300">
-                  Nombre completo (opcional)
+                  Nombre completo
                 </label>
                 <input
                   type="text"
+                  required
+                  autoComplete="name"
                   placeholder="Ej: Juan Pérez"
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
@@ -483,6 +494,7 @@ export default function LoginPage() {
 
               <ul className="text-xs space-y-1 pt-1">
                 {[
+                  { ok: hasFullName, label: 'Nombre completo ingresado' },
                   { ok: isValidChileanRut(rut), label: 'RUT chileno válido' },
                   { ok: hasMinLength, label: 'Mínimo 8 caracteres' },
                   { ok: hasUppercase, label: 'Al menos una letra mayúscula' },
@@ -517,7 +529,7 @@ export default function LoginPage() {
 
           <button
             type="submit"
-            disabled={loading || (mode === 'register' && !isPasswordValid)}
+            disabled={loading || (mode === 'register' && !canSubmitRegister)}
             className="w-full bg-emerald-500 hover:bg-emerald-600 disabled:opacity-50 text-slate-950 font-semibold text-sm px-4 py-2.5 rounded-lg transition cursor-pointer"
           >
             {loading
