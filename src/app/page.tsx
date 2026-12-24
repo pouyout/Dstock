@@ -1556,8 +1556,8 @@ export default function HomePage() {
   return (
     <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
       <div className="max-w-6xl mx-auto space-y-6">
-        <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-800 pb-5">
-          <div>
+        <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-800 pb-5">
+          <div className="shrink-0">
             <div className="flex items-center gap-3">
               <img
                 src="/brand/dstock-logo.png"
@@ -1565,7 +1565,7 @@ export default function HomePage() {
                 className="h-10 w-auto object-contain shrink-0"
               />
             </div>
-            <div className="text-sm text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1 mt-2">
+            <div className="text-sm text-slate-400 flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-1 mt-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-200 whitespace-nowrap">
                 <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 {profile.org_name || 'Mi Empresa'}
@@ -1577,7 +1577,7 @@ export default function HomePage() {
                     setOrgNameInput(profile.org_name || 'Mi Empresa');
                     setEditingOrg(true);
                   }}
-                  className="text-slate-400 hover:text-emerald-400 p-1 rounded hover:bg-slate-900 transition cursor-pointer"
+                  className="text-slate-400 hover:text-emerald-400 p-1 rounded hover:bg-slate-900 transition cursor-pointer shrink-0"
                   title="Cambiar nombre de la empresa"
                 >
                   <Pencil className="w-3.5 h-3.5" />
@@ -1595,9 +1595,9 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg bg-slate-900 border border-emerald-500/30 text-emerald-300">
-              <DollarSign className="w-4 h-4 text-emerald-400" />
+          <div className="flex flex-wrap lg:justify-end items-center gap-2">
+            <div className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 border border-emerald-500/30 text-emerald-300 whitespace-nowrap">
+              <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>Valor total:</span>
               <span className="font-bold">
                 ${Math.round(inventoryTotals.value).toLocaleString('es-CL')}
@@ -1611,8 +1611,8 @@ export default function HomePage() {
             </div>
 
             {(inventoryTotals.riskPallets > 0 || inventoryTotals.riskUnits > 0) && (
-              <div className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300">
-                <AlertTriangle className="w-4 h-4 text-red-400" />
+              <div className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 whitespace-nowrap">
+                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
                 <span>Por vencer:</span>
                 <span className="font-semibold">
                   {inventoryTotals.riskPallets}{' '}
@@ -1631,9 +1631,9 @@ export default function HomePage() {
                   setCopiedCode(false);
                   setShowInviteModal(true);
                 }}
-                className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 transition w-fit cursor-pointer"
+                className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 transition w-fit cursor-pointer whitespace-nowrap"
               >
-                <KeyRound className="w-4 h-4" />
+                <KeyRound className="w-4 h-4 shrink-0" />
                 Generar código
               </button>
             )}
@@ -1641,9 +1641,9 @@ export default function HomePage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="flex items-center gap-2 text-sm px-4 py-2 rounded-lg bg-slate-900 hover:bg-red-500/20 border border-slate-800 hover:border-red-500/40 text-slate-300 hover:text-red-300 transition w-fit cursor-pointer"
+              className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-red-500/20 border border-slate-800 hover:border-red-500/40 text-slate-300 hover:text-red-300 transition w-fit cursor-pointer whitespace-nowrap"
             >
-              <LogOut className="w-4 h-4" />
+              <LogOut className="w-4 h-4 shrink-0" />
               Cerrar sesión
             </button>
           </div>
@@ -1910,7 +1910,7 @@ export default function HomePage() {
                   );
                 }
               }}
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-2 focus:outline-none focus:border-emerald-500"
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-3 focus:outline-none focus:border-emerald-500"
             >
               <option value="">Selecciona un producto...</option>
               {activeProducts.map((p) => {
@@ -1944,7 +1944,7 @@ export default function HomePage() {
               value={moveReason}
               onChange={(e) => setMoveReason(e.target.value)}
               title="Motivo o razón del movimiento"
-              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500"
+              className="bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm sm:col-span-2 lg:col-span-2 focus:outline-none focus:border-emerald-500"
             >
               {MOVEMENT_REASONS[moveType].map((reason) => (
                 <option key={reason} value={reason}>
@@ -2012,8 +2012,8 @@ export default function HomePage() {
               onChange={(e) => setMoveNote(e.target.value)}
               className={`bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-emerald-500 ${
                 moveType === 'AJUSTE' && moveUnit === 'pallet'
-                  ? 'sm:col-span-2 lg:col-span-3'
-                  : 'sm:col-span-2 lg:col-span-4'
+                  ? 'sm:col-span-2 lg:col-span-1'
+                  : 'sm:col-span-2 lg:col-span-2'
               }`}
             />
 
