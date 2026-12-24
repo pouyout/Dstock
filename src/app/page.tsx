@@ -1957,42 +1957,43 @@ export default function HomePage() {
             />
             <h1 className="text-xl font-bold">Bienvenido a DStock</h1>
             <p className="text-sm text-slate-400">
-              Crea tu propia empresa y bodega como Administrador, o únete a una existente con un código.
+              {onboardingTab === 'join'
+                ? 'Ingresa el código de invitación que te entregó tu administrador para vincular tu cuenta.'
+                : 'Crea tu propia empresa y bodega como Administrador.'}
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 p-1 bg-slate-950 border border-slate-800 rounded-xl">
-            <button
-              type="button"
-              onClick={() => {
-                setOnboardingTab('create');
-                setError('');
-              }}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                onboardingTab === 'create'
-                  ? 'bg-emerald-500 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <Building2 className="w-4 h-4" />
-              Crear mi empresa
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setOnboardingTab('join');
-                setError('');
-              }}
-              className={`flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                onboardingTab === 'join'
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
+          {onboardingTab === 'create' ? (
+            <div className="grid grid-cols-2 gap-2 p-1 bg-slate-950 border border-slate-800 rounded-xl">
+              <button
+                type="button"
+                onClick={() => {
+                  setOnboardingTab('create');
+                  setError('');
+                }}
+                className="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold bg-emerald-500 text-slate-950 cursor-pointer"
+              >
+                <Building2 className="w-4 h-4" />
+                Crear mi empresa
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOnboardingTab('join');
+                  setError('');
+                }}
+                className="flex items-center justify-center gap-1.5 py-2 rounded-lg text-xs font-semibold text-slate-400 hover:text-slate-200 cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4" />
+                Unirme con código
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-sky-500/15 border border-sky-500/30 text-sky-300 text-xs font-semibold">
               <KeyRound className="w-4 h-4" />
-              Unirme con código
-            </button>
-          </div>
+              Vincular cuenta con código de administrador
+            </div>
+          )}
 
           {error && (
             <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm p-3 rounded-lg">
