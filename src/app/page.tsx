@@ -1032,10 +1032,9 @@ export default function HomePage() {
           const list = (whList || []) as WarehouseItem[];
           setWarehouses(list);
 
-          const targetWhId =
-            !userIsAdmin && profileData.warehouse_id
-              ? profileData.warehouse_id
-              : list[0]?.id || '';
+          const targetWhId = userIsAdmin
+            ? list[0]?.id || ''
+            : profileData.warehouse_id || '';
 
           if (targetWhId) {
             setWarehouseId(targetWhId);
@@ -2162,35 +2161,35 @@ export default function HomePage() {
           </div>
 
           <div className="flex flex-wrap lg:justify-end items-center gap-2">
-            <div className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 border border-emerald-500/30 text-emerald-300 whitespace-nowrap">
-              <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>Valor total:</span>
-              <span className="font-bold">
-                ${Math.round(inventoryTotals.value).toLocaleString('es-CL')}
-              </span>
-              <span className="text-xs text-slate-400 pl-2 border-l border-slate-700">
-                {inventoryTotals.pallets}{' '}
-                {formatCatalogUnitLabel(inventoryTotals.pallets, 'pallet')} ·{' '}
-                {inventoryTotals.units}{' '}
-                {formatCatalogUnitLabel(inventoryTotals.units, 'un.')}
-              </span>
-            </div>
-
-            {(inventoryTotals.riskPallets > 0 || inventoryTotals.riskUnits > 0) && (
-              <div className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 whitespace-nowrap">
-                <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
-                <span>Por vencer:</span>
-                <span className="font-semibold">
-                  {inventoryTotals.riskPallets}{' '}
-                  {formatCatalogUnitLabel(inventoryTotals.riskPallets, 'pallet')} ·{' '}
-                  {inventoryTotals.riskUnits}{' '}
-                  {formatCatalogUnitLabel(inventoryTotals.riskUnits, 'un.')}
-                </span>
-              </div>
-            )}
-
             {isAdmin && (
               <>
+                <div className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 border border-emerald-500/30 text-emerald-300 whitespace-nowrap">
+                  <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>Valor total:</span>
+                  <span className="font-bold">
+                    ${Math.round(inventoryTotals.value).toLocaleString('es-CL')}
+                  </span>
+                  <span className="text-xs text-slate-400 pl-2 border-l border-slate-700">
+                    {inventoryTotals.pallets}{' '}
+                    {formatCatalogUnitLabel(inventoryTotals.pallets, 'pallet')} ·{' '}
+                    {inventoryTotals.units}{' '}
+                    {formatCatalogUnitLabel(inventoryTotals.units, 'un.')}
+                  </span>
+                </div>
+
+                {(inventoryTotals.riskPallets > 0 || inventoryTotals.riskUnits > 0) && (
+                  <div className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 whitespace-nowrap">
+                    <AlertTriangle className="w-4 h-4 text-red-400 shrink-0" />
+                    <span>Por vencer:</span>
+                    <span className="font-semibold">
+                      {inventoryTotals.riskPallets}{' '}
+                      {formatCatalogUnitLabel(inventoryTotals.riskPallets, 'pallet')} ·{' '}
+                      {inventoryTotals.riskUnits}{' '}
+                      {formatCatalogUnitLabel(inventoryTotals.riskUnits, 'un.')}
+                    </span>
+                  </div>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
