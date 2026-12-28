@@ -2007,7 +2007,7 @@ export default function HomePage() {
 
   if (loading) {
     return (
-      <main className="min-h-screen bg-slate-950 text-slate-300 flex items-center justify-center">
+      <main className="min-h-screen bg-[#0B1218] text-slate-300 flex items-center justify-center">
         Cargando tu inventario...
       </main>
     );
@@ -2015,8 +2015,17 @@ export default function HomePage() {
 
   if (!profile || !profile.organization_id) {
     return (
-      <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-5">
+      <main className="relative min-h-screen bg-[#0B1218] text-slate-100 flex items-center justify-center p-6 overflow-x-hidden">
+        <div
+          aria-hidden="true"
+          className="print:hidden pointer-events-none fixed inset-0 bg-cover bg-center opacity-20"
+          style={{ backgroundImage: "url('/brand/dstock-bg.jpg')" }}
+        />
+        <div
+          aria-hidden="true"
+          className="print:hidden pointer-events-none fixed inset-0 bg-gradient-to-b from-[#0B1218]/80 via-[#0B1218]/88 to-[#0B1218]/95"
+        />
+        <div className="relative z-10 bg-slate-900/95 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-5">
           <div className="space-y-1 text-center">
             <img
               src="/brand/dstock-logo.png"
@@ -2142,8 +2151,18 @@ export default function HomePage() {
   const activeWarehouseName = warehouses.find((w) => w.id === warehouseId)?.name || '';
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 p-6 md:p-10">
-      <div className="max-w-6xl mx-auto space-y-6">
+    <main className="relative min-h-screen bg-[#0B1218] text-slate-100 p-6 md:p-10 overflow-x-hidden">
+      <div
+        aria-hidden="true"
+        className="print:hidden pointer-events-none fixed inset-0 bg-cover bg-center opacity-20"
+        style={{ backgroundImage: "url('/brand/dstock-bg.jpg')" }}
+      />
+      <div
+        aria-hidden="true"
+        className="print:hidden pointer-events-none fixed inset-0 bg-gradient-to-b from-[#0B1218]/80 via-[#0B1218]/88 to-[#0B1218]/95"
+      />
+
+      <div className="relative z-10 max-w-6xl mx-auto space-y-6">
         <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-800 pb-5">
           <div className="shrink-0">
             <div className="flex items-center gap-3">
@@ -2232,7 +2251,7 @@ export default function HomePage() {
           <div className="flex flex-wrap lg:justify-end items-center gap-2">
             {isAdmin && (
               <>
-                <div className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 border border-emerald-500/30 text-emerald-300 whitespace-nowrap">
+                <div className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900/90 border border-emerald-500/30 text-emerald-300 whitespace-nowrap">
                   <DollarSign className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>Valor total:</span>
                   <span className="font-bold">
@@ -2267,7 +2286,7 @@ export default function HomePage() {
                       fetchTeamMembers(profile.organization_id);
                     }
                   }}
-                  className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 transition w-fit cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 transition w-fit cursor-pointer whitespace-nowrap"
                 >
                   <Users className="w-4 h-4 text-sky-400 shrink-0" />
                   Equipo
@@ -2304,7 +2323,7 @@ export default function HomePage() {
                 setShowConfirmNewPassword(false);
                 setShowProfileModal(true);
               }}
-              className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 transition w-fit cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 text-slate-200 transition w-fit cursor-pointer whitespace-nowrap"
             >
               <UserCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
               Mi perfil
@@ -2313,7 +2332,7 @@ export default function HomePage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-red-500/20 border border-slate-800 hover:border-red-500/40 text-slate-300 hover:text-red-300 transition w-fit cursor-pointer whitespace-nowrap"
+              className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900/90 hover:bg-red-500/20 border border-slate-800 hover:border-red-500/40 text-slate-300 hover:text-red-300 transition w-fit cursor-pointer whitespace-nowrap"
             >
               <LogOut className="w-4 h-4 shrink-0" />
               Cerrar sesión
@@ -2333,7 +2352,7 @@ export default function HomePage() {
           </div>
         )}
 
-        <section className="bg-slate-900 border border-slate-800 rounded-xl p-5">
+        <section className="bg-slate-900/90 backdrop-blur-[2px] border border-slate-800 rounded-xl p-5">
           <div className="flex items-center justify-between mb-4">
             <h2 className="text-base font-semibold flex items-center gap-2">
               <Plus className="w-4 h-4 text-emerald-400" />
@@ -2533,7 +2552,7 @@ export default function HomePage() {
           }}
         />
 
-        <section className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
+        <section className="bg-slate-900/90 backdrop-blur-[2px] border border-slate-800 rounded-xl p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-base font-semibold flex items-center gap-2">
               {moveType === 'ENTRADA' && (
@@ -2771,7 +2790,7 @@ export default function HomePage() {
         {selectedQr && (
           <section
             id="print-label-area"
-            className="bg-slate-900 border border-emerald-500/40 rounded-xl p-6 flex flex-col md:flex-row items-center justify-between gap-6"
+            className="bg-slate-900/95 border border-emerald-500/40 rounded-xl p-6 flex flex-col md:flex-row items-center justify-between gap-6"
           >
             <div className="flex flex-col md:flex-row items-center gap-6">
               <div className="flex flex-wrap items-center justify-center gap-4">
@@ -2875,7 +2894,7 @@ export default function HomePage() {
           </section>
         )}
 
-        <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        <section className="bg-slate-900/90 backdrop-blur-[2px] border border-slate-800 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <h2 className="text-base font-semibold flex items-center gap-2">
               <Package className="w-4 h-4 text-emerald-400" />
@@ -3112,7 +3131,7 @@ export default function HomePage() {
           )}
         </section>
 
-        <section className="bg-slate-900 border border-slate-800 rounded-xl overflow-hidden">
+        <section className="bg-slate-900/90 backdrop-blur-[2px] border border-slate-800 rounded-xl overflow-hidden">
           <div className="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <h2 className="text-base font-semibold flex items-center gap-2">
               <History className="w-4 h-4 text-sky-400" />
