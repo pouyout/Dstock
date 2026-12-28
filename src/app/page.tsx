@@ -2019,7 +2019,7 @@ export default function HomePage() {
         <div
           aria-hidden="true"
           className="print:hidden pointer-events-none fixed inset-0 bg-cover bg-center opacity-20"
-          style={{ backgroundImage: "url('/brand/dstock-bg.jpg')" }}
+          style={{ backgroundImage: "url('/brand/dstock-bg.jpeg')" }}
         />
         <div
           aria-hidden="true"
@@ -2155,7 +2155,7 @@ export default function HomePage() {
       <div
         aria-hidden="true"
         className="print:hidden pointer-events-none fixed inset-0 bg-cover bg-center opacity-20"
-        style={{ backgroundImage: "url('/brand/dstock-bg.jpg')" }}
+        style={{ backgroundImage: "url('/brand/dstock-bg.jpeg')" }}
       />
       <div
         aria-hidden="true"
