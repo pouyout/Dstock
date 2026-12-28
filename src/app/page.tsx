@@ -2163,8 +2163,8 @@ export default function HomePage() {
       />
 
       <div className="relative z-10 max-w-6xl mx-auto space-y-6">
-        <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-slate-800 pb-5">
-          <div className="shrink-0">
+        <header className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4 border-b border-slate-800 pb-5">
+          <div className="min-w-0">
             <div className="flex items-center gap-3">
               <img
                 src="/brand/dstock-logo.png"
@@ -2172,7 +2172,7 @@ export default function HomePage() {
                 className="h-10 w-auto object-contain shrink-0"
               />
             </div>
-            <div className="text-sm text-slate-400 flex flex-wrap lg:flex-nowrap items-center gap-x-2 gap-y-1.5 mt-2">
+            <div className="text-sm text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-1.5 mt-2">
               <span className="inline-flex items-center gap-1.5 font-medium text-slate-200 whitespace-nowrap">
                 <Building2 className="w-4 h-4 text-emerald-400 shrink-0" />
                 {profile.org_name || 'Mi Empresa'}
@@ -2248,7 +2248,7 @@ export default function HomePage() {
             </div>
           </div>
 
-          <div className="flex flex-wrap lg:justify-end items-center gap-2">
+          <div className="flex flex-wrap xl:justify-end items-center gap-2">
             {isAdmin && (
               <>
                 <div className="flex items-center gap-2 text-sm px-3.5 py-2 rounded-lg bg-slate-900/90 border border-emerald-500/30 text-emerald-300 whitespace-nowrap">
