@@ -390,8 +390,18 @@ export default function LoginPage() {
   const passwordChecks = getPasswordChecks(password, confirmPassword);
 
   return (
-    <main className="min-h-screen bg-slate-950 text-slate-100 flex items-center justify-center p-6">
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-5">
+    <main className="relative min-h-screen bg-[#0B1218] text-slate-100 flex items-center justify-center p-6 overflow-x-hidden">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-cover bg-center opacity-35"
+        style={{ backgroundImage: "url('/brand/dstock-login-bg.jpeg')" }}
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 bg-gradient-to-b from-[#0B1218]/65 via-[#0B1218]/78 to-[#0B1218]/92"
+      />
+
+      <div className="relative z-10 bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-2xl w-full max-w-md p-6 space-y-5 shadow-2xl">
         <div className="space-y-1 text-center">
           <img
             src="/brand/dstock-logo.png"
